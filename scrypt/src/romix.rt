@@ -1,0 +1,101 @@
+// Copyright 2026 The scrypt-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! scryptROMix
+
+use crate::bytes::{read_all, write_all};
+use crate::mix::block_mix;
+use crate::salsa::{Rows, xor_rows};
+
+ghost { from Rattle.core.specs.Numbers.Bits use of_little_endian };
+ghost { from Rattle.pbkdf2.specs use xor };
+
+/// The number that the last block of X makes, modulo N = 2^`log_n`.
+///
+/// N is at most 2^56, so 8 of the 64 bytes are enough.
+#[inline(always)]
+fn integerify(last: Rows, log_n: u8) -> usize
+    requires { log_n < 57 }
+    ensures { result ≡ of_little_endian (specs.bytes_in last) % 2 ^ log_n }
+{
+    let low = last.a.to_array()[0];
+    let high = last.d.to_array()[1];
+    let number = low as u64 + high as u64 * 4294967296;
+    (number & ((1 << log_n) - 1)) as usize
+}
+
+/// Writes the exclusive or of `x` and `y` into `t`.
+fn xor_all(x: &[Rows], y: &[Rows], t: &mut [Rows])
+    requires y { length y.now ≡ length x.now }
+    requires t { length t.old ≡ length x.now }
+    ensures length { length t.new ≡ length x.now }
+    ensures value { specs.bytes_in_all t.new ≡ xor (specs.bytes_in_all x.now) (specs.bytes_in_all y.now) }
+{
+    let mut i = 0;
+    while i < x.len() {
+        t[i] = xor_rows(x[i], y[i]);
+        i += 1;
+    }
+}
+
+/// Step 2 of the RFC: fills `v` with the N strings V[0], V[1], ..., and moves `x` on N times.
+fn fill(v: &mut Vec<Rows>, x: &mut [Rows], r: usize, n: usize)
+    requires some { 1 ≤ r }
+    requires size { 128 * r * n < 2 ^ 64 }
+    requires x { length x.old ≡ 2 * r }
+    ensures v { specs.Filled r (specs.bytes_in_all x.old) n v.new }
+    ensures x { length x.new ≡ 2 * r }
+    ensures value { specs.bytes_in_all x.new ≡ specs.rom_v r (specs.bytes_in_all x.old) n }
+{
+    v.clear();
+    let mut i = 0;
+    while i < n {
+        v.extend_from_slice(x);
+        block_mix(v.split_at(2 * r * i).1, x, r);
+        i += 1;
+    }
+}
+
+/// Step 3 of the RFC: mixes `x` N times with a string of `v` that `x` chooses. What `t` has doesn't matter.
+fn stir(v: &[Rows], x: &mut [Rows], t: &mut [Rows], r: usize, log_n: u8)
+    requires some { 1 ≤ r }
+    requires size { 128 * r * 2 ^ log_n < 2 ^ 64 }
+    requires v { length v.now ≡ 2 * r * 2 ^ log_n }
+    requires x { length x.old ≡ 2 * r }
+    requires t { length t.old ≡ 2 * r }
+    ensures x { length x.new ≡ 2 * r }
+    ensures t { length t.new ≡ 2 * r }
+    ensures value {
+        (B : List ℕ) →
+          specs.Filled r B (2 ^ log_n) v.now →
+          specs.bytes_in_all x.old ≡ specs.rom_v r B (2 ^ log_n) →
+          specs.bytes_in_all x.new ≡ specs.ro_mix r B (2 ^ log_n)
+    }
+{
+    let n = 1usize << log_n;
+    let mut i = 0;
+    while i < n {
+        let j = integerify(x[2 * r - 1], log_n);
+        xor_all(x, v.split_at(2 * r * j).1.split_at(2 * r).0, t);
+        block_mix(t, x, r);
+        i += 1;
+    }
+}
+
+/// scryptROMix on the 128 * `r` bytes of `b`. What `v`, `x` and `t` have before doesn't matter.
+pub(crate) fn ro_mix(b: &mut [u8], v: &mut Vec<Rows>, x: &mut [Rows], t: &mut [Rows], r: usize, log_n: u8)
+    requires some { 1 ≤ r }
+    requires size { 128 * r * 2 ^ log_n < 2 ^ 64 }
+    requires b { length b.old ≡ 128 * r }
+    requires x { length x.old ≡ 2 * r }
+    requires t { length t.old ≡ 2 * r }
+    ensures b { length b.new ≡ 128 * r }
+    ensures x { length x.new ≡ 2 * r }
+    ensures t { length t.new ≡ 2 * r }
+    ensures value { b.new ≡ specs.ro_mix r b.old (2 ^ log_n) }
+{
+    read_all(b, x);
+    fill(v, x, r, 1 << log_n);
+    stir(v, x, t, r, log_n);
+    write_all(x, b);
+}

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="scrypt-rattle: a key over a stack of memory with a check mark, between brackets">
+  <rect width="128" height="128" rx="28" fill="#16213a"/>
+  <g fill="none" stroke="#4f6fa8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M26 34 H16 V94 H26"/>
+    <path d="M102 34 H112 V94 H102"/>
+  </g>
+  <g fill="none" stroke="#7fa7ff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="45" cy="43" r="11"/>
+    <path d="M56 43 H91 V54"/>
+    <path d="M76 43 V52"/>
+    <path d="M34 74 H52"/>
+    <path d="M34 92 H52"/>
+  </g>
+  <path d="M63 82 L73 93 L93 69" fill="none" stroke="#5fe3a1" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,30 @@
+// Copyright 2026 The scrypt-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! What the functions refuse.
+
+use std::fmt;
+
+/// `scrypt` was asked for a key of 0 bytes, or of more than (2^32 - 1) * 32.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvalidOutputLen;
+
+/// `Params::new` got parameters that it doesn't take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvalidParams;
+
+impl fmt::Display for InvalidOutputLen {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("invalid output buffer length")
+    }
+}
+
+impl std::error::Error for InvalidOutputLen {}
+
+impl fmt::Display for InvalidParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("invalid scrypt parameters")
+    }
+}
+
+impl std::error::Error for InvalidParams {}

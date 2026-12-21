@@ -1,0 +1,24 @@
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Which parameters `Params::new` takes, and which lengths of a key `scrypt` takes.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+
+-- The parameters, as `Params` keeps them: N is 2 ^ log_n.
+pub record Setting : Type 0 where
+  pub log_n : ℕ
+  pub r : ℕ
+  pub p : ℕ
+
+-- `r` and `p` are positive. The big vector V, which has 128 * r * N bytes, has a size below 2 ^ 64. And p is at most
+-- (2 ^ 32 - 1) * 32 / (128 * r), as section 2 of the RFC demands, which is the same as p * r < 2 ^ 30.
+--
+-- The RFC also wants 1 < N < 2 ^ (128 * r / 8). The Rust crate doesn't check that, and neither does this port. It takes
+-- N = 1, and it takes every N that passes the test for the size of V. `Rfc` has a meaning for each of these.
+abbrev pub Accepted : (log_n r p : ℕ) → Type 0
+Accepted log_n r p = (1 ≤ r) × (1 ≤ p) × (128 * r * 2 ^ log_n < 2 ^ 64) × (r * p < 2 ^ 30)
+
+-- Section 6: dkLen is positive and at most (2 ^ 32 - 1) * 32.
+abbrev pub LengthAccepted : (dkLen : ℕ) → Type 0
+LengthAccepted dkLen = (1 ≤ dkLen) × (dkLen ≤ (2 ^ 32 - 1) * 32)

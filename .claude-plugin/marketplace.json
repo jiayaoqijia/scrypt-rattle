@@ -1,0 +1,15 @@
+{
+  "name": "scrypt-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use scrypt-rattle, proved scrypt and PBKDF2 with HMAC-SHA-256 for Rattle: the exact key of RFC 7914 and RFC 8018, and which parameters are refused.",
+  "plugins": [
+    {
+      "name": "scrypt-rattle",
+      "source": "./",
+      "description": "Use scrypt-rattle, proved scrypt and PBKDF2 with HMAC-SHA-256 for Rattle: the exact key of RFC 7914 and RFC 8018, and which parameters are refused."
+    }
+  ]
+}

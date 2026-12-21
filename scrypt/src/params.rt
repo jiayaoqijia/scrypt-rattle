@@ -1,0 +1,97 @@
+// Copyright 2026 The scrypt-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! How much work and memory scrypt takes.
+
+use crate::errors::InvalidParams;
+use std::marker::Model;
+
+/// The parameters N, r and p of RFC 7914. A value of this type always has some that `Params::new` accepts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Params {
+    pub(crate) log_n: u8,
+    pub(crate) r: u32,
+    pub(crate) p: u32,
+
+    ghost accepted: { specs.Accepted log_n r p },
+}
+
+impl Model for Params {
+    ghost Value = { specs.Setting };
+    ghost Params = { λ log_n r p. record { log_n = log_n; r = r; p = p } };
+}
+
+impl Params {
+    /// The logarithm of N that is recommended
+    pub const RECOMMENDED_LOG_N: u8 = 17;
+
+    /// The r that is recommended
+    pub const RECOMMENDED_R: u32 = 8;
+
+    /// The p that is recommended
+    pub const RECOMMENDED_P: u32 = 1;
+
+    /// The length of a key that is recommended
+    pub const RECOMMENDED_LEN: usize = 32;
+
+    /// The parameters that are recommended: N = 2^17, r = 8 and p = 1
+    pub const RECOMMENDED: Params = Params { log_n: 17, r: 8, p: 1 };
+
+    /// Parameters with N = 2^`log_n`, if scrypt accepts them.
+    pub fn new(log_n: u8, r: u32, p: u32) -> Result<Params, InvalidParams>
+        ensures takes { specs.Accepted log_n r p → result ≡ Ok (record { log_n = log_n; r = r; p = p }) }
+        ensures refuses { ¬ specs.Accepted log_n r p → result ≡ Err (record {}) }
+    {
+        if r == 0 || p == 0 || log_n >= 57 {
+            return Err(InvalidParams);
+        }
+        if r as u64 > 144115188075855871 >> log_n {
+            return Err(InvalidParams);
+        }
+        if r as u64 * p as u64 >= 1073741824 {
+            return Err(InvalidParams);
+        }
+        Ok(Params { log_n, r, p })
+    }
+
+    /// The parameters that are recommended. The Rust crate has marked this as deprecated.
+    pub const fn recommended() -> Params
+        ensures { result ≡ record { log_n = 17; r = 8; p = 1 } }
+    {
+        Params { log_n: 17, r: 8, p: 1 }
+    }
+
+    /// The logarithm of N, to the base 2
+    pub fn log_n(&self) -> u8
+        ensures { result ≡ self.now.log_n }
+    {
+        self.log_n
+    }
+
+    /// N, which is how many blocks of 128 * r bytes are kept
+    pub fn n(&self) -> u64
+        ensures { result ≡ 2 ^ self.now.log_n }
+    {
+        1 << self.log_n
+    }
+
+    /// r, the size of a block
+    pub fn r(&self) -> u32
+        ensures { result ≡ self.now.r }
+    {
+        self.r
+    }
+
+    /// p, how often the work is done
+    pub fn p(&self) -> u32
+        ensures { result ≡ self.now.p }
+    {
+        self.p
+    }
+}
+
+impl Default for Params {
+    fn default() -> Params {
+        Params::recommended()
+    }
+}

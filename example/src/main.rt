@@ -1,0 +1,59 @@
+// Copyright 2026 The scrypt-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Derives a key with scrypt, and proves something about a function that does.
+//!
+//! Don't use this with real passwords. The README says why.
+
+#![targets("x86_64-linux")]
+
+use scrypt::{Params, scrypt};
+
+ghost { from Rattle.scrypt.specs use scrypt as rfc_scrypt };
+
+/// A key of 32 bytes. The contract says that there is always one, so the error of `scrypt` can't happen.
+#[total]
+pub fn key(password: &[u8], salt: &[u8], params: &Params) -> [u8; 32]
+    ensures {
+        result ≡ rfc_scrypt password.now salt.now (2 ^ params.now.log_n) params.now.r params.now.p 32
+    }
+{
+    let mut out = [0; 32];
+    let _ = scrypt(password, salt, params, &mut out);
+    out
+}
+
+#[unconfined]
+fn print_hex(name: &str, bytes: &[u8]) {
+    print!("{}", name);
+    for byte in bytes {
+        print!("{:02x}", byte);
+    }
+    println!("");
+}
+
+#[unconfined]
+fn main() {
+    // An example of RFC 7914, section 12
+    let params = Params::new(14, 8, 1).unwrap();
+    let mut out = [0u8; 64];
+    scrypt(b"pleaseletmein", b"SodiumChloride", &params, &mut out).unwrap();
+    print_hex("scrypt: ", &out);
+    assert!(out[..4] == [0x70, 0x23, 0xbd, 0xcb]);
+
+    // A shorter key is the start of a longer one.
+    assert!(key(b"pleaseletmein", b"SodiumChloride", &params) == out[..32]);
+
+    // N is 2^14 here, and r times p has to stay below 2^30.
+    assert!(params.n() == 16384);
+    assert!(Params::new(14, 1 << 15, 1 << 15).is_err());
+    assert!(scrypt(b"", b"", &params, &mut []).is_err());
+
+    // PBKDF2 with HMAC-SHA-256
+    let mut short = [0u8; 20];
+    pbkdf2::pbkdf2_hmac(b"password", b"salt", 600_000, &mut short);
+    print_hex("PBKDF2: ", &short);
+    assert!(short[..4] == [0x66, 0x9c, 0xfe, 0x52]);
+    let array: [u8; 20] = pbkdf2::pbkdf2_hmac_array(b"password", b"salt", 600_000);
+    assert!(array == short);
+}

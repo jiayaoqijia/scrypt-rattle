@@ -1,0 +1,168 @@
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Reading bytes into blocks, and writing them back.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next, written_next
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.pbkdf2.specs.Internal use paste
+from Rattle.pbkdf2.specs.Lemmas.Lists use paste-more
+from Rattle.pbkdf2.specs.Rfc use xor
+from Rattle.scrypt.crate.proofs.Spelling use spelled-append, xor-append
+from Rattle.scrypt.specs.Internal use Rows, bytes_in, bytes_in_all
+from Rattle.scrypt.specs.Rfc use block, spelled
+from native.List use
+    drop, drop-append, drop-drop, drop_left, drop_of_length-le, get_elem?, get_or, length, length-append,
+    length-take_of_le, set, take, take-add, take-append-drop,
+    take_left
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- The bytes of blocks
+
+pub length-bytes_in : (s : Rows) → length (bytes_in s) ≡ 64
+unfolding bytes_in
+length-bytes_in s = refl
+
+pub all-append : (xs ys : List Rows) → bytes_in_all (xs ++ ys) ≡ bytes_in_all xs ++ bytes_in_all ys
+unfolding bytes_in_all
+all-append [] ys = refl
+all-append (s ∷ xs) ys =
+    ap (λ it. bytes_in s ++ it) (all-append xs ys) ∙ sym (append_assoc (bytes_in s) (bytes_in_all xs) (bytes_in_all ys))
+
+pub all-one : (s : Rows) → bytes_in_all [ s ] ≡ bytes_in s
+unfolding bytes_in_all
+all-one s = append-nil (bytes_in s)
+
+pub all-none : (xs : List Rows) → bytes_in_all (take 0 xs) ≡ []
+unfolding bytes_in_all
+all-none xs = refl
+
+pub length-all : (xs : List Rows) → length (bytes_in_all xs) ≡ 64 * length xs
+unfolding bytes_in_all
+length-all [] = refl
+length-all (s ∷ xs) =
+    length-append (bytes_in s) (bytes_in_all xs) ∙ omega (length-bytes_in s, length-all xs)
+
+pub length-first : (xs : List Rows) (i : ℕ) → i ≤ length xs → length (bytes_in_all (take i xs)) ≡ 64 * i
+length-first xs i fits = length-all (take i xs) ∙ ap (λ n. 64 * n) (length-take_of_le i xs fits)
+
+-- One more block is read from a list, or written into it.
+
+pub all-next : (xs : List Rows) (i : ℕ) (x : Rows) → get_elem? xs i ≡ some x →
+    bytes_in_all (take (i + 1) xs) ≡ bytes_in_all (take i xs) ++ bytes_in x
+all-next xs i x is =
+    ap bytes_in_all (take_next xs i is) ∙ all-append (take i xs) [ x ]
+    ∙ ap (λ it. bytes_in_all (take i xs) ++ it) (all-one x)
+
+pub all-written : (xs : List Rows) (i : ℕ) (x : Rows) → i < length xs →
+    bytes_in_all (take (i + 1) (set xs i x)) ≡ bytes_in_all (take i xs) ++ bytes_in x
+all-written xs i x below =
+    ap bytes_in_all (written_next xs i x below) ∙ all-append (take i xs) [ x ]
+    ∙ ap (λ it. bytes_in_all (take i xs) ++ it) (all-one x)
+
+-- ---- Words from bytes
+
+pub paste-none : (old : List ℕ) (at : ℕ) → old ≡ paste at old []
+paste-none old at =
+    let none : at + 0 ≡ at = omega in
+      sym (take-append-drop at old) ∙ λ i. take at old ++ drop (sym none i) old
+
+pub word-read : (words b chunk : List ℕ) (at k x : ℕ) → k < length words → chunk ≡ take 4 (drop (at + 4 * k) b) →
+    little_endian 4 x ≡ chunk → spelled (take k words) ≡ take (4 * k) (drop at b) →
+    spelled (take (k + 1) (set words k x)) ≡ take (4 * (k + 1)) (drop at b)
+word-read words b chunk at k x below is_chunk is_x so_far =
+    let count : 4 * (k + 1) ≡ 4 * k + 4 = omega in
+      ap spelled (written_next words k x below)
+      ∙ spelled-append (take k words) [ x ]
+      ∙ (λ i. so_far i ++ append-nil (little_endian 4 x) i)
+      ∙ ap (λ it. take (4 * k) (drop at b) ++ it) (is_x ∙ is_chunk ∙ ap (take 4) (sym (drop-drop (4 * k) at b)))
+      ∙ sym (take-add (4 * k) 4 (drop at b))
+      ∙ ap (λ n. take n (drop at b)) (sym count)
+
+pub length-spelled : (words : List ℕ) → length (spelled words) ≡ 4 * length words
+length-spelled [] = refl
+length-spelled (w ∷ words) = length-append (little_endian 4 w) (spelled words) ∙ omega (length-spelled words)
+
+pub word-written : (words old one two : List ℕ) (at k w : ℕ) → length words ≡ 16 → at + 64 ≤ length old →
+    get_elem? words k ≡ some w → k < 16 → one ≡ paste at old (spelled (take k words)) →
+    two ≡ paste (at + 4 * k) one (little_endian 4 w) →
+    two ≡ paste at old (spelled (take (k + 1) words))
+word-written words old one two at k w sixteen fits is_w below is_one is_two =
+    let size : length (spelled (take k words)) ≡ 4 * k =
+      length-spelled (take k words) ∙ ap (λ n. 4 * n) (length-take_of_le k words (omega (sixteen, below))) in
+      paste-more at (at + 4 * k) old (spelled (take k words)) (little_endian 4 w) two (omega (size, fits, below))
+        (omega size) (is_two ∙ ap (λ it. paste (at + 4 * k) it (little_endian 4 w)) is_one)
+      ∙ ap (paste at old)
+          (sym (ap spelled (take_next words k is_w) ∙ spelled-append (take k words) [ w ]
+            ∙ ap (λ it. spelled (take k words) ++ it) (append-nil (little_endian 4 w))))
+
+-- ---- All blocks
+
+pub block-read : (xs : List Rows) (b : List ℕ) (i : ℕ) (x : Rows) → i < length xs →
+    bytes_in x ≡ take 64 (drop (64 * i) b) → bytes_in_all (take i xs) ≡ take (64 * i) b →
+    bytes_in_all (take (i + 1) (set xs i x)) ≡ take (64 * (i + 1)) b
+block-read xs b i x below is_x so_far =
+    let count : 64 * (i + 1) ≡ 64 * i + 64 = omega in
+      all-written xs i x below ∙ (λ k. so_far k ++ is_x k) ∙ sym (take-add (64 * i) 64 b)
+      ∙ ap (λ n. take n b) (sym count)
+
+pub block-written : (xs : List Rows) (old one two part : List ℕ) (i : ℕ) (x : Rows) → get_elem? xs i ≡ some x →
+    i ≤ length xs → part ≡ bytes_in x → one ≡ bytes_in_all (take i xs) ++ drop (64 * i) old →
+    two ≡ paste (64 * i) one part →
+    two ≡ bytes_in_all (take (i + 1) xs) ++ drop (64 * (i + 1)) old
+block-written xs old one two part i x is_x fits is_part is_one is_two =
+    let done : List ℕ = bytes_in_all (take i xs) in
+    let size : length done ≡ 64 * i = length-first xs i fits in
+    let whole : List ℕ = done ++ drop (64 * i) old in
+    let front : take (64 * i) whole ≡ done =
+      ap (λ n. take n whole) (sym size) ∙ take_left done (drop (64 * i) old) in
+    let behind : drop (64 * i + 64) whole ≡ drop (64 * (i + 1)) old =
+      let over : 64 * i + 64 - length done ≡ 64 = omega size in
+      let count : 64 * i + 64 ≡ 64 * (i + 1) = omega in
+        drop-append (64 * i + 64) done (drop (64 * i) old)
+        ∙ (λ k. drop_of_length-le done {i = 64 * i + 64} (omega size) k ++ drop (over k) (drop (64 * i) old))
+        ∙ drop-drop 64 (64 * i) old ∙ ap (λ n. drop n old) count in
+      is_two
+      ∙ (λ k. paste (64 * i) (is_one k) (is_part k))
+      ∙ (λ k. front k ++ (bytes_in x ++ drop (64 * i + length-bytes_in x k) whole))
+      ∙ ap (λ it. done ++ (bytes_in x ++ it)) behind
+      ∙ sym (append_assoc done (bytes_in x) (drop (64 * (i + 1)) old))
+      ∙ ap (λ it. it ++ drop (64 * (i + 1)) old) (sym (all-next xs i x is_x))
+
+pub block-xored : (xs ys ts : List Rows) (i : ℕ) (x y t : Rows) → i < length ts → get_elem? xs i ≡ some x →
+    get_elem? ys i ≡ some y → i ≤ length xs → i ≤ length ys → bytes_in t ≡ xor (bytes_in x) (bytes_in y) →
+    bytes_in_all (take i ts) ≡ xor (bytes_in_all (take i xs)) (bytes_in_all (take i ys)) →
+    bytes_in_all (take (i + 1) (set ts i t)) ≡ xor (bytes_in_all (take (i + 1) xs)) (bytes_in_all (take (i + 1) ys))
+block-xored xs ys ts i x y t below is_x is_y in_x in_y is_t so_far =
+    all-written ts i t below
+    ∙ (λ k. so_far k ++ is_t k)
+    ∙ sym (xor-append (bytes_in_all (take i xs)) (bytes_in_all (take i ys)) (bytes_in x) (bytes_in y)
+        (length-first xs i in_x ∙ sym (length-first ys i in_y)))
+    ∙ λ k. xor (sym (all-next xs i x is_x) k) (sym (all-next ys i y is_y) k)
+
+-- ---- One block of many
+
+pub or_held : {A : Type 0} (xs : List A) (i : ℕ) (d : A) {x : A} → get_elem? xs i ≡ some x → get_or xs i d ≡ x
+or_held [] i d is = absurd cc
+or_held (y ∷ xs) zero d is = cc
+or_held (y ∷ xs) (suc i) d is = or_held xs i d is
+
+pub block_is : (xs : List Rows) (i : ℕ) (x : Rows) → get_elem? xs i ≡ some x →
+    block (bytes_in_all xs) i ≡ bytes_in x
+unfolding block bytes_in_all
+block_is [] i x is = absurd cc
+block_is (s ∷ xs) zero x is =
+    ap (λ n. take n (bytes_in s ++ bytes_in_all xs)) (sym (length-bytes_in s))
+    ∙ take_left (bytes_in s) (bytes_in_all xs)
+    ∙ ap bytes_in (or_held (s ∷ xs) 0 s is)
+block_is (s ∷ xs) (suc i) x is =
+    let place : 64 * suc i ≡ 64 + 64 * i = omega in
+    let past : drop (64 * suc i) (bytes_in s ++ bytes_in_all xs) ≡ drop (64 * i) (bytes_in_all xs) =
+      ap (λ n. drop n (bytes_in s ++ bytes_in_all xs)) place
+      ∙ sym (drop-drop (64 * i) 64 (bytes_in s ++ bytes_in_all xs))
+      ∙ ap (λ n. drop (64 * i) (drop n (bytes_in s ++ bytes_in_all xs))) (sym (length-bytes_in s))
+      ∙ ap (drop (64 * i)) (drop_left (bytes_in s) (bytes_in_all xs)) in
+      ap (take 64) past ∙ block_is xs i x is

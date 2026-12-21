@@ -1,0 +1,52 @@
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the contracts of the steps inside this crate say. Those for callers don't mention it.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌
+from Rattle.scrypt.specs.Rfc use Words, bytes_of, rom_v
+from native.List use drop, get_or, length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub lane_of : (vector : List ℕ) (k : ℕ) → ℕ
+lane_of vector k = get_or vector k 0
+
+-- A block of 64 bytes in four vectors
+pub record Rows : Type 0 where
+  pub a : List ℕ
+  pub b : List ℕ
+  pub c : List ℕ
+  pub d : List ℕ
+
+-- The words that the vectors have. The first has the diagonal of the square of 16 words, and each of the others goes on
+-- below it, so that the first half of a double round works on whole vectors.
+abbrev pub state_of : Rows → Words
+state_of s = record {
+  x0 = lane_of s.a 0; x5 = lane_of s.a 1; x10 = lane_of s.a 2; x15 = lane_of s.a 3;
+  x4 = lane_of s.b 0; x9 = lane_of s.b 1; x14 = lane_of s.b 2; x3 = lane_of s.b 3;
+  x8 = lane_of s.c 0; x13 = lane_of s.c 1; x2 = lane_of s.c 2; x7 = lane_of s.c 3;
+  x12 = lane_of s.d 0; x1 = lane_of s.d 1; x6 = lane_of s.d 2; x11 = lane_of s.d 3;
+}
+
+-- The 64 bytes
+unfoldable pub bytes_in : Rows → List ℕ
+bytes_in s = bytes_of (state_of s)
+
+-- The bytes of blocks, one after the other
+unfoldable pub bytes_in_all : List Rows → List ℕ
+bytes_in_all [] = []
+bytes_in_all (s ∷ rest) = bytes_in s ++ bytes_in_all rest
+
+-- The bytes of the block `k` of a list
+abbrev pub bytes_of_block : (blocks : List Rows) (k : ℕ) → List ℕ
+bytes_of_block blocks k = bytes_in (get_or blocks k (record { a = []; b = []; c = []; d = [] }))
+
+-- The blocks of V[j] in the big vector, which has V[0], V[1] and so on one after the other
+abbrev pub row : (r j : ℕ) (v : List Rows) → List Rows
+row r j v = take (2 * r) (drop (2 * r * j) v)
+
+-- The big vector has the first `count` of them.
+pub record Filled (r : ℕ) (B : List ℕ) (count : ℕ) (v : List Rows) : Type 0 where
+  pub size : length v ≡ 2 * r * count
+  pub rows : (j : ℕ) → j < count → bytes_in_all (row r j v) ≡ rom_v r B j

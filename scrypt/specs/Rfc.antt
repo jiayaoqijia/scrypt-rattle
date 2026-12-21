@@ -1,0 +1,165 @@
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- scrypt, as RFC 7914 defines it in sections 3 to 6. A string is a list of bytes, and a word is a number below 2 ^ 32.
+--
+-- This file, and `Rfc` of the crate `pbkdf2`, are all that a reader has to compare with the contract of `scrypt`.
+-- Nothing here was written from the code.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.pbkdf2.specs.Rfc use pbkdf2, xor
+from native.List use drop, take
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- ---- Section 3: the Salsa20/8 core
+
+abbrev pub add : ℕ → ℕ → ℕ
+add x y = (x + y) % 2 ^ 32
+
+-- R (a, b): the bits of `a` move up by `b` places. Those that fall out come in again below.
+abbrev pub rotate : (a b : ℕ) → ℕ
+rotate a b = (a * 2 ^ b + a / 2 ^ (32 - b)) % 2 ^ 32
+
+-- The array x of the C code
+pub record Words : Type 0 where
+  pub x0 : ℕ
+  pub x1 : ℕ
+  pub x2 : ℕ
+  pub x3 : ℕ
+  pub x4 : ℕ
+  pub x5 : ℕ
+  pub x6 : ℕ
+  pub x7 : ℕ
+  pub x8 : ℕ
+  pub x9 : ℕ
+  pub x10 : ℕ
+  pub x11 : ℕ
+  pub x12 : ℕ
+  pub x13 : ℕ
+  pub x14 : ℕ
+  pub x15 : ℕ
+
+-- Two lines of the C code. With x[0], x[4], x[8] and x[12] for a, b, c and d they are the first two:
+--     x[ 4] ^= R(x[ 0]+x[12], 7);  x[ 8] ^= R(x[ 4]+x[ 0], 9);
+--     x[12] ^= R(x[ 8]+x[ 4],13);  x[ 0] ^= R(x[12]+x[ 8],18);
+unfoldable pub two_lines : (a b c d : ℕ) → ℕ × ℕ × ℕ × ℕ
+two_lines a b c d =
+    let b1 : ℕ = bit_xor b (rotate (add a d) 7) in
+    let c1 : ℕ = bit_xor c (rotate (add b1 a) 9) in
+    let d1 : ℕ = bit_xor d (rotate (add c1 b1) 13) in
+    let a1 : ℕ = bit_xor a (rotate (add d1 c1) 18) in
+    (a1, b1, c1, d1)
+
+-- The body of the loop, two lines at a time
+unfoldable pub double_round : Words → Words
+double_round x =
+    let (a0, a4, a8, a12) = two_lines x.x0 x.x4 x.x8 x.x12 in
+    let (a5, a9, a13, a1) = two_lines x.x5 x.x9 x.x13 x.x1 in
+    let (a10, a14, a2, a6) = two_lines x.x10 x.x14 x.x2 x.x6 in
+    let (a15, a3, a7, a11) = two_lines x.x15 x.x3 x.x7 x.x11 in
+    let (b0, b1, b2, b3) = two_lines a0 a1 a2 a3 in
+    let (b5, b6, b7, b4) = two_lines a5 a6 a7 a4 in
+    let (b10, b11, b8, b9) = two_lines a10 a11 a8 a9 in
+    let (b15, b12, b13, b14) = two_lines a15 a12 a13 a14 in
+    record {
+      x0 = b0; x1 = b1; x2 = b2; x3 = b3; x4 = b4; x5 = b5; x6 = b6; x7 = b7;
+      x8 = b8; x9 = b9; x10 = b10; x11 = b11; x12 = b12; x13 = b13; x14 = b14; x15 = b15;
+    }
+
+-- The last loop: out[i] = x[i] + in[i]
+unfoldable pub add_words : (x y : Words) → Words
+add_words x y = record {
+  x0 = add x.x0 y.x0; x1 = add x.x1 y.x1; x2 = add x.x2 y.x2; x3 = add x.x3 y.x3;
+  x4 = add x.x4 y.x4; x5 = add x.x5 y.x5; x6 = add x.x6 y.x6; x7 = add x.x7 y.x7;
+  x8 = add x.x8 y.x8; x9 = add x.x9 y.x9; x10 = add x.x10 y.x10; x11 = add x.x11 y.x11;
+  x12 = add x.x12 y.x12; x13 = add x.x13 y.x13; x14 = add x.x14 y.x14; x15 = add x.x15 y.x15;
+}
+
+-- The loop runs for i = 8, 6, 4 and 2.
+unfoldable pub salsa20_word_specification : Words → Words
+salsa20_word_specification x = add_words (double_round (double_round (double_round (double_round x)))) x
+
+-- The RFC leaves out the "endianness conversion". Each word is 4 bytes, the lowest first, as in the vectors of
+-- section 8.
+unfoldable pub word : (index : ℕ) (bytes : List ℕ) → ℕ
+word index bytes = of_little_endian (take 4 (drop (4 * index) bytes))
+
+abbrev pub words_of : List ℕ → Words
+words_of bytes = record {
+  x0 = word 0 bytes; x1 = word 1 bytes; x2 = word 2 bytes; x3 = word 3 bytes;
+  x4 = word 4 bytes; x5 = word 5 bytes; x6 = word 6 bytes; x7 = word 7 bytes;
+  x8 = word 8 bytes; x9 = word 9 bytes; x10 = word 10 bytes; x11 = word 11 bytes;
+  x12 = word 12 bytes; x13 = word 13 bytes; x14 = word 14 bytes; x15 = word 15 bytes;
+}
+
+-- Words as bytes, one word after the other
+abbrev pub spelled : List ℕ → List ℕ
+spelled [] = []
+spelled (x ∷ rest) = little_endian 4 x ++ spelled rest
+
+abbrev pub bytes_of : Words → List ℕ
+bytes_of x =
+    spelled
+      [ x.x0, x.x1, x.x2, x.x3, x.x4, x.x5, x.x6, x.x7, x.x8, x.x9, x.x10, x.x11, x.x12, x.x13, x.x14, x.x15 ]
+
+unfoldable pub salsa : (T : List ℕ) → List ℕ
+salsa T = bytes_of (salsa20_word_specification (words_of T))
+
+-- ---- Section 4: scryptBlockMix
+
+-- B[i] of a string B that is treated as blocks of 64 bytes
+unfoldable pub block : (B : List ℕ) (i : ℕ) → List ℕ
+block B i = take 64 (drop (64 * i) B)
+
+-- X before the turn `i` of step 2. Step 1 is the first line.
+unfoldable pub mix_x : (r : ℕ) (B : List ℕ) (i : ℕ) → List ℕ
+mix_x r B zero = block B (2 * r - 1)
+mix_x r B (suc i) = salsa (xor (mix_x r B i) (block B i))
+
+-- Y[i] is X at the end of the turn `i`.
+abbrev pub mix_y : (r : ℕ) (B : List ℕ) (i : ℕ) → List ℕ
+mix_y r B i = mix_x r B (suc i)
+
+-- part 0 || part 1 || ... || part (count - 1)
+unfoldable pub joined : (part : ℕ → List ℕ) (count : ℕ) → List ℕ
+joined part zero = []
+joined part (suc n) = joined part n ++ part n
+
+-- Step 3: the blocks with even numbers, and then those with odd numbers
+unfoldable pub block_mix : (r : ℕ) (B : List ℕ) → List ℕ
+block_mix r B = joined (λ i. mix_y r B (2 * i)) r ++ joined (λ i. mix_y r B (2 * i + 1)) r
+
+-- ---- Section 5: scryptROMix
+
+-- V[i], which is X before the turn `i` of step 2. `rom_v r B N` is X after step 2.
+unfoldable pub rom_v : (r : ℕ) (B : List ℕ) (i : ℕ) → List ℕ
+rom_v r B zero = B
+rom_v r B (suc i) = block_mix r (rom_v r B i)
+
+-- Integerify: the last 64 bytes, as a number whose lowest byte is the first
+unfoldable pub integerify : (r : ℕ) (X : List ℕ) → ℕ
+integerify r X = of_little_endian (block X (2 * r - 1))
+
+-- X before the turn `i` of step 3
+unfoldable pub rom_x : (r : ℕ) (B : List ℕ) (N i : ℕ) → List ℕ
+rom_x r B N zero = rom_v r B N
+rom_x r B N (suc i) =
+    let X : List ℕ = rom_x r B N i in
+    let j : ℕ = integerify r X % N in
+    block_mix r (xor X (rom_v r B j))
+
+-- Step 4
+abbrev pub ro_mix : (r : ℕ) (B : List ℕ) (N : ℕ) → List ℕ
+ro_mix r B N = rom_x r B N N
+
+-- ---- Section 6: scrypt
+
+-- B[i] of a string that consists of blocks of 128 * r bytes
+unfoldable pub lane : (r : ℕ) (B : List ℕ) (i : ℕ) → List ℕ
+lane r B i = take (128 * r) (drop (128 * r * i) B)
+
+unfoldable pub scrypt : (P S : List ℕ) (N r p dkLen : ℕ) → List ℕ
+scrypt P S N r p dkLen =
+    let B : List ℕ = pbkdf2 P S 1 (p * 128 * r) in
+    pbkdf2 P (joined (λ i. ro_mix r (lane r B i) N) p) 1 dkLen

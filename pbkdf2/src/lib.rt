@@ -1,0 +1,111 @@
+// Copyright 2026 The scrypt-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! PBKDF2 with HMAC-SHA-256, proved to compute what RFC 8018 defines.
+//!
+//! The names and the arguments are those of the Rust crate `pbkdf2`, version 0.13.0, without the choice of a hash
+//! function. `specs/Rfc.antt` is the RFC, in AnTT. Nothing here panics, everything ends, and nothing is allocated.
+//!
+//! Nothing is proved about timing, and no password or key is erased from memory.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use hmac_sha2::{HMAC_SHA256_CTX, HMAC_SHA256_Final, HMAC_SHA256_Init, HMAC_SHA256_Update};
+
+ghost { from Rattle.hmac_sha2.specs use Keyed256, key0 };
+ghost { from Rattle.sha256.specs use iv256, sha256 };
+
+/// Writes `source` into `target` from `at` on.
+fn put(target: &mut [u8], at: usize, source: &[u8])
+    requires { at + length source.now ≤ length target.old }
+    ensures { target.new ≡ specs.paste at target.old source.now }
+{
+    target
+        .split_at_mut(at)
+        .1
+        .split_at_mut(source.len())
+        .0
+        .copy_from_slice(source);
+}
+
+/// The exclusive or of two outputs of the HMAC.
+fn xor(x: &[u8; 32], y: &[u8; 32]) -> [u8; 32]
+    ensures { result ≡ specs.xor x.now y.now }
+{
+    let mut out = [0; 32];
+    let mut i = 0;
+    while i < 32 {
+        out[i] = x[i] ^ y[i];
+        i += 1;
+    }
+    out
+}
+
+/// The block with the number `i`, which is the RFC's F (P, S, c, i). `keyed` has the password as its key.
+fn block(keyed: &HMAC_SHA256_CTX, salt: &[u8], rounds: u32, i: u32) -> [u8; 32]
+    ensures {
+        (P : List ℕ) →
+          Keyed256 iv256 (key0 sha256 64 P) [] keyed.now.md_ctx keyed.now.i_ctx keyed.now.o_ctx →
+          result ≡ specs.f P salt.now rounds i
+    }
+{
+    let mut first = *keyed;
+    HMAC_SHA256_Update(&mut first, salt);
+    HMAC_SHA256_Update(&mut first, &i.to_be_bytes());
+    let mut last = HMAC_SHA256_Final(&first);
+    let mut sum = last;
+    let mut j = 1;
+    while j < rounds {
+        let mut next = *keyed;
+        HMAC_SHA256_Update(&mut next, &last);
+        last = HMAC_SHA256_Final(&next);
+        sum = xor(&sum, &last);
+        j += 1;
+    }
+    sum
+}
+
+/// The number of the block that follows `count` blocks. It is kept in 32 bits, as the Rust crate keeps it.
+#[inline(always)]
+fn number(count: usize) -> u32
+    requires { count < 2 ^ 63 }
+    ensures { result ≡ (count + 1) % 2 ^ 32 }
+{
+    ((count + 1) % 4294967296) as u32
+}
+
+/// Fills `res` with the key that PBKDF2 derives from a password and a salt, with HMAC-SHA-256.
+///
+/// A count of 0 gives what a count of 1 gives, as in the Rust crate.
+pub fn pbkdf2_hmac(password: &[u8], salt: &[u8], rounds: u32, res: &mut [u8])
+    ensures rfc {
+        length res.old ≤ specs.longest → res.new ≡ specs.pbkdf2 password.now salt.now rounds (length res.old)
+    }
+    ensures any { res.new ≡ specs.derived password.now salt.now rounds (length res.old) }
+{
+    let keyed = HMAC_SHA256_Init(password);
+    let len = res.len();
+    let full = len / 32;
+    let mut i = 0;
+    while i < full {
+        let t = block(&keyed, salt, rounds, number(i));
+        put(res, 32 * i, &t);
+        i += 1;
+    }
+    let rest = len - 32 * full;
+    if rest > 0 {
+        let t = block(&keyed, salt, rounds, number(full));
+        put(res, 32 * full, t.split_at(rest).0);
+    }
+}
+
+/// The same key, as an array of `N` bytes.
+pub fn pbkdf2_hmac_array<const N: usize>(password: &[u8], salt: &[u8], rounds: u32) -> [u8; N]
+    ensures rfc { N ≤ specs.longest → result ≡ specs.pbkdf2 password.now salt.now rounds N }
+    ensures any { result ≡ specs.derived password.now salt.now rounds N }
+{
+    let mut buf = [0; N];
+    pbkdf2_hmac(password, salt, rounds, &mut buf);
+    buf
+}

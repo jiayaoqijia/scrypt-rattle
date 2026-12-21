@@ -1,0 +1,98 @@
+-- Copyright 2026 The chacha20-rattle Authors
+-- Copyright 2026 The blake3-rattle Authors
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the operations on vectors do in one lane.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.scrypt.specs.Rfc use add, rotate
+from native.List use get_or, length, replicate
+from std.List use List, [], zip_with, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub lane_of_zip : (f : ℕ → ℕ → ℕ) (nothing : f 0 0 ≡ 0) (xs ys : List ℕ) (k : ℕ)
+    → length xs ≡ length ys
+    → get_or (zip_with f xs ys) k 0 ≡ f (get_or xs k 0) (get_or ys k 0)
+unfolding zip_with
+lane_of_zip f nothing [] [] k same = sym nothing
+lane_of_zip f nothing [] (y ∷ ys) k same = absurd omega
+lane_of_zip f nothing (x ∷ xs) [] k same = absurd omega
+lane_of_zip f nothing (x ∷ xs) (y ∷ ys) zero same = refl
+lane_of_zip f nothing (x ∷ xs) (y ∷ ys) (suc k) same = lane_of_zip f nothing xs ys k omega
+
+-- The same when each lane of the second vector is `y`
+pub lane_of_splat : (f : ℕ → ℕ → ℕ) (y : ℕ) (nothing : f 0 y ≡ 0) (xs : List ℕ) (count k : ℕ)
+    → length xs ≡ count
+    → get_or (zip_with f xs (replicate count y)) k 0 ≡ f (get_or xs k 0) y
+unfolding replicate zip_with
+lane_of_splat f y nothing [] zero k same = sym nothing
+lane_of_splat f y nothing [] (suc count) k same = absurd omega
+lane_of_splat f y nothing (x ∷ xs) zero k same = absurd omega
+lane_of_splat f y nothing (x ∷ xs) (suc count) zero same = refl
+lane_of_splat f y nothing (x ∷ xs) (suc count) (suc k) same = lane_of_splat f y nothing xs count k omega
+
+-- A lane past the end counts as 0.
+past_the_end : (xs : List ℕ) (k : ℕ) → length xs ≤ k → get_or xs k 0 ≡ 0
+past_the_end [] k past = refl
+past_the_end (x ∷ xs) zero past = absurd omega
+past_the_end (x ∷ xs) (suc k) past = past_the_end xs k omega
+
+all_small : (xs : List ℕ) (count : ℕ)
+    → length xs ≡ count
+    → ((k : ℕ) → k < count → get_or xs k 0 < 2 ^ 32)
+    → (k : ℕ)
+    → get_or xs k 0 < 2 ^ 32
+all_small xs count same small k =
+    let cases : (k < count) ⊎ (count ≤ k) = omega in
+    elim cases [
+      | inl inside ↦ small k inside
+      | inr past ↦ rw (past_the_end xs k (omega (same, past))) omega
+    ]
+
+abbrev pub shl : ℕ → ℕ → ℕ
+shl x y = x * 2 ^ (y % 32) % 2 ^ 32
+
+abbrev pub shr : ℕ → ℕ → ℕ
+shr x y = x / 2 ^ (y % 32)
+
+-- A rotation is two shifts. No bit comes from both, so that they can be joined by `+`.
+
+pub turn_7 : (x : ℕ) → x < 2 ^ 32 → add (x * 2 ^ 7 % 2 ^ 32) (x / 2 ^ 25) ≡ rotate x 7
+turn_7 x small = omega
+
+pub turn_9 : (x : ℕ) → x < 2 ^ 32 → add (x * 2 ^ 9 % 2 ^ 32) (x / 2 ^ 23) ≡ rotate x 9
+turn_9 x small = omega
+
+pub turn_13 : (x : ℕ) → x < 2 ^ 32 → add (x * 2 ^ 13 % 2 ^ 32) (x / 2 ^ 19) ≡ rotate x 13
+turn_13 x small = omega
+
+pub turn_18 : (x : ℕ) → x < 2 ^ 32 → add (x * 2 ^ 18 % 2 ^ 32) (x / 2 ^ 14) ≡ rotate x 18
+turn_18 x small = omega
+
+-- The whole of a rotation on `count` lanes, where `y` and `z` are `x` shifted to the left and to the right
+pub turn_by : (count left right : ℕ)
+    → shl 0 left ≡ 0
+    → shr 0 right ≡ 0
+    → ((x : ℕ) → x < 2 ^ 32 → add (shl x left) (shr x right) ≡ rotate x left)
+    → (x y z turned : List ℕ)
+    → y ≡ zip_with shl x (replicate count left)
+    → z ≡ zip_with shr x (replicate count right)
+    → turned ≡ zip_with add y z
+    → length x ≡ count
+    → length y ≡ count
+    → length z ≡ count
+    → ((k : ℕ) → k < count → get_or x k 0 < 2 ^ 32)
+    → (k : ℕ)
+    → get_or turned k 0 ≡ rotate (get_or x k 0) left
+turn_by count left right none_left none_right turn x y z turned is_y is_z is in_x in_y in_z small k =
+    let at_y : get_or y k 0 ≡ shl (get_or x k 0) left =
+      ap (λ it. get_or it k 0) is_y ∙ lane_of_splat shl left none_left x count k in_x in
+    let at_z : get_or z k 0 ≡ shr (get_or x k 0) right =
+      ap (λ it. get_or it k 0) is_z ∙ lane_of_splat shr right none_right x count k in_x in
+    ap (λ it. get_or it k 0) is
+    ∙ lane_of_zip add refl y z k (in_y ∙ sym in_z)
+    ∙ ap (λ l. add l (get_or z k 0)) at_y
+    ∙ ap (add (shl (get_or x k 0) left)) at_z
+    ∙ turn (get_or x k 0) (all_small x count in_x small k)

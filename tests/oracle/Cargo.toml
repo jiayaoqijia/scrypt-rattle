@@ -1,0 +1,11 @@
+# Writes cases for the vector test, with the answers that the Rust crates give.
+[package]
+name = "oracle"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+pbkdf2 = { version = "=0.13.0", features = ["sha2"] }
+scrypt = { version = "=0.12.0", default-features = false }

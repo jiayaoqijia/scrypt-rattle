@@ -1,0 +1,166 @@
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves. `lemmas/Lists.antt` has the lemmas that they cite.
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Examples
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.hmac_sha2.specs use key0
+from Rattle.pbkdf2.crate.needs use
+    block-loop-j-init-goal, block-loop-j-preserved-goal, block-returns-goal, pbkdf2_hmac-loop-i-init-goal,
+    pbkdf2_hmac-loop-i-preserved-goal, pbkdf2_hmac-returns-clause-any-goal, pbkdf2_hmac-returns-clause-rfc-goal,
+    put-returns-goal, xor-loop-i-init-goal, xor-loop-i-preserved-goal
+from Rattle.pbkdf2.specs.Lemmas.Lists use
+    blocks-step, derived-is-rfc, f-next, f-one, f-zero, part-derived, put-is, u-next, whole-derived, wrapped-next,
+    wrapped-none, xor-done, xor-none, xor-step
+from Rattle.pbkdf2.specs.Crate use derived, wrapped_blocks
+from Rattle.pbkdf2.specs.Internal use paste
+from Rattle.pbkdf2.specs.Rfc use f, prf, u, xor
+from Rattle.sha256.specs use iv256, sha256
+from native.List use length, length-replicate, length-set, replicate
+from std.List use List, [], append-nil, append_assoc, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+pub put-returns {𝓁} : put-returns-goal {𝓁}
+put-returns known =
+    known.end-target
+    ∙ put-is known.args.target.old known.args.source.now known.borrow-split_at_mut.new
+        known.split_at_mut.result.0.old known.split_at_mut.result.0.new
+        known.split_at_mut.result.1.old known.split_at_mut.result.1.new
+        known.split_at_mut-2.result.0.new known.split_at_mut-2.result.1.old
+        known.split_at_mut-2.result.1.new known.args.at known.len.result known.len.ensures.value
+        known.split_at_mut.ensures.front known.split_at_mut.ensures.rest
+        known.split_at_mut.ensures.writes_back known.end-value-2.0 known.split_at_mut-2.ensures.rest
+        (known.end-value-2.1.0 ∙ known.split_at_mut-2.ensures.writes_back)
+        (known.end-value.0 ∙ known.copy_from_slice.ensures.value) known.end-value.1.0
+
+-- ---- The exclusive or
+
+pub xor-loop-i-init {𝓁} : xor-loop-i-init-goal {𝓁}
+xor-loop-i-init known = (omega, length-replicate 32 0, xor-none (replicate 32 0) known.args.x.now known.args.y.now)
+
+pub xor-loop-i-preserved {𝓁} : xor-loop-i-preserved-goal {𝓁}
+xor-loop-i-preserved known =
+    (omega (known.loop-i-test.is, known.i.is),
+      length-set known.loop-i.out known.loop-i.i _ ∙ known.loop-i.invariant.1,
+      rw known.i.is
+        (xor-step known.loop-i.out known.args.x.now known.args.y.now known.loop-i.i known.element-x.value
+          known.element-y.value (omega (known.loop-i-test.is, known.loop-i.invariant.1)) known.element-x.is
+          known.element-y.is known.loop-i.invariant.2))
+
+-- ---- One block
+
+pub block-loop-j-init {𝓁} : block-loop-j-init-goal {𝓁}
+unfolding u
+block-loop-j-init known =
+    (omega, inr refl,
+      λ P keyed.
+        let first : known.HMAC_SHA256_Final-last.result ≡ u P known.args.salt.now known.args.i 1 =
+          known.HMAC_SHA256_Final-last.ensures.value (key0 sha256 64 P) _
+            (known.HMAC_SHA256_Update-2.ensures.value iv256 _ _
+              (known.HMAC_SHA256_Update.ensures.value iv256 _ [] keyed))
+          ∙ ap (λ number. prf P (known.args.salt.now ++ number)) known.to_be_bytes.ensures.value in
+          (first ∙ sym (f-one P known.args.salt.now known.args.i), first))
+
+pub block-loop-j-preserved {𝓁} : block-loop-j-preserved-goal {𝓁}
+block-loop-j-preserved known =
+    let j : ℕ = known.loop-j.j in
+    let up : known.j.result ≡ suc j = omega known.j.is in
+      (omega known.j.is, inl (omega (known.loop-j-test.is, known.j.is)),
+        λ P keyed.
+          let S : List ℕ = known.args.salt.now in
+          let held = known.loop-j.invariant.2 P keyed in
+          let next : known.HMAC_SHA256_Final-last-2.result ≡ u P S known.args.i (suc j) =
+            known.HMAC_SHA256_Final-last-2.ensures.value (key0 sha256 64 P) _
+              (known.HMAC_SHA256_Update-3.ensures.value iv256 _ [] keyed)
+            ∙ ap (prf P) held.1
+            ∙ sym (u-next P S known.args.i j) in
+            rw up
+              (known.xor-sum.ensures.value
+                ∙ (λ k. xor (held.0 k) (next k))
+                ∙ sym (f-next P S j known.args.i known.loop-j.invariant.0),
+                next))
+
+pub block-returns {𝓁} : block-returns-goal {𝓁}
+block-returns known P keyed =
+    let S : List ℕ = known.args.salt.now in
+    let held = known.loop-j.invariant.2 P keyed in
+      elim known.loop-j.invariant.1 [
+        | inl most ↦
+          let same : known.loop-j.j ≡ known.args.rounds = omega (most, known.loop-j-test.is) in
+            held.0 ∙ ap (λ c. f P S c known.args.i) same
+        | inr one ↦
+          let cases : (known.args.rounds ≡ 1) ⊎ (known.args.rounds ≡ 0) = omega (one, known.loop-j-test.is) in
+            elim cases [
+              | inl once ↦ held.0 ∙ ap (λ c. f P S c known.args.i) (one ∙ sym once)
+              | inr never ↦
+                held.0 ∙ ap (λ c. f P S c known.args.i) one ∙ sym (f-zero P S known.args.i)
+                ∙ ap (λ c. f P S c known.args.i) (sym never)
+            ]
+      ]
+
+-- ---- All blocks
+
+pub pbkdf2_hmac-loop-i-init {𝓁} : pbkdf2_hmac-loop-i-init-goal {𝓁}
+pbkdf2_hmac-loop-i-init known =
+    (omega, sym known.len-len.ensures.value,
+      wrapped-none known.args.password.now known.args.salt.now known.args.res.old known.args.rounds)
+
+pub pbkdf2_hmac-loop-i-preserved {𝓁} : pbkdf2_hmac-loop-i-preserved-goal {𝓁}
+pbkdf2_hmac-loop-i-preserved known =
+    let P : List ℕ = known.args.password.now in
+    let S : List ℕ = known.args.salt.now in
+    let c : ℕ = known.args.rounds in
+    let i : ℕ = known.loop-i.i in
+    let is_t : known.block-t.result ≡ f P S c ((i + 1) % 2 ^ 32) =
+      known.block-t.ensures.value P known.HMAC_SHA256_Init-keyed.ensures.value
+      ∙ ap (f P S c) known.number.ensures.value in
+      (omega (known.loop-i-test.is, known.i.is), known.borrow-put.length ∙ known.loop-i.invariant.1,
+        rw known.i.is
+          (blocks-step known.loop-i.res known.borrow-put.new known.block-t.result (wrapped_blocks P S c i) i
+            known.block-t.range-length (omega (known.loop-i-test.is, known.full.is, known.loop-i.invariant.1))
+            known.loop-i.invariant.2 known.put.ensures.value
+          ∙ ap (λ t. wrapped_blocks P S c i ++ t) is_t
+          ∙ sym (wrapped-next P S c i)))
+
+pub pbkdf2_hmac-returns-clause-any {𝓁} : pbkdf2_hmac-returns-clause-any-goal {𝓁}
+pbkdf2_hmac-returns-clause-any known =
+    let P : List ℕ = known.args.password.now in
+    let S : List ℕ = known.args.salt.now in
+    let c : ℕ = known.args.rounds in
+    let len : ℕ = known.len-len.result in
+    let i : ℕ = known.loop-i.i in
+    let all : i ≡ known.full.result = omega (known.loop-i.invariant.0, known.loop-i-test.is) in
+      rw (← known.len-len.ensures.value, known.end-res)
+        (elim known.if-rest-gt0.branch [
+          | inl way ↦
+            way.res-is
+            ∙ part-derived P S known.loop-i.res way.borrow-put-then-rest-gt0.new way.block-t-then-rest-gt0.result c len
+                i known.rest.result known.loop-i.invariant.1 way.block-t-then-rest-gt0.range-length
+                (omega (way.if-rest-gt0.is, known.rest.is, all))
+                (omega (known.full.is, all))
+                (omega (known.rest.is, all))
+                known.loop-i.invariant.2
+                (way.block-t-then-rest-gt0.ensures.value P known.HMAC_SHA256_Init-keyed.ensures.value
+                ∙ ap (f P S c) way.number-then-rest-gt0.ensures.value
+                ∙ ap (λ n. f P S c ((n + 1) % 2 ^ 32)) (sym all))
+                (way.put-then-rest-gt0.ensures.value
+                ∙ (λ k. paste (32 * sym all k) known.loop-i.res (way.split_at.ensures.front k)))
+          | inr way ↦
+            way.res-is
+            ∙ whole-derived P S known.loop-i.res c len i known.loop-i.invariant.1
+                (omega (way.if-rest-gt0.is, known.rest.is, known.full.is, all)) known.loop-i.invariant.2
+        ])
+
+pub pbkdf2_hmac-returns-clause-rfc {𝓁} : pbkdf2_hmac-returns-clause-rfc-goal {𝓁}
+pbkdf2_hmac-returns-clause-rfc known short =
+    pbkdf2_hmac-returns-clause-any known
+    ∙ derived-is-rfc known.args.password.now known.args.salt.now known.args.rounds (length known.args.res.old) short

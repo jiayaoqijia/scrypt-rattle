@@ -1,0 +1,13 @@
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `Rfc` is RFC 8018. `Crate` says what the Rust crate does for keys that the RFC refuses. `Internal` is for the
+-- contracts of the steps inside this crate. `Lemmas` is for proofs that build on this crate.
+
+pub mod Crate
+pub mod Internal
+pub mod Lemmas
+pub mod Rfc
+pub from Crate use *
+pub from Internal use *
+pub from Rfc use *

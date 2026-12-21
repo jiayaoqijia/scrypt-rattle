@@ -1,0 +1,6 @@
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Proofs that other crates may import. They are in `lemmas/`.
+
+pub mod Lists

@@ -1,0 +1,27 @@
+// Copyright 2026 The scrypt-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! scryptBlockMix
+
+use crate::salsa::{Rows, salsa, xor_rows};
+
+/// Mixes the 2 * `r` blocks of `input` into `output`.
+///
+/// The blocks with even numbers go to the first half, and those with odd numbers to the second.
+pub(crate) fn block_mix(input: &[Rows], output: &mut [Rows], r: usize)
+    requires some { 1 ≤ r }
+    requires input { length input.now ≡ 2 * r }
+    requires output { length output.old ≡ 2 * r }
+    ensures length { length output.new ≡ 2 * r }
+    ensures value { specs.bytes_in_all output.new ≡ specs.block_mix r (specs.bytes_in_all input.now) }
+{
+    let mut x = input[2 * r - 1];
+    let mut i = 0;
+    while i < r {
+        let even = salsa(xor_rows(x, input[2 * i]));
+        output[i] = even;
+        x = salsa(xor_rows(even, input[2 * i + 1]));
+        output[r + i] = x;
+        i += 1;
+    }
+}

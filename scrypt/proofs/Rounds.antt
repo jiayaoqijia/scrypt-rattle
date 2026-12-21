@@ -1,0 +1,106 @@
+-- Copyright 2026 The chacha20-rattle Authors
+-- Copyright 2026 The blake3-rattle Authors
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The rounds, as the code takes them step by step.
+
+from Prim.Native.Nat use bit_xor, ℕ, ◌<◌, ◌^◌
+from Rattle.scrypt.crate.proofs.Spelling use word_spelled
+from Rattle.scrypt.specs.Internal use Rows, bytes_in, state_of
+from Rattle.scrypt.specs.Rfc use
+    Words, add, add_words, bytes_of, double_round, rotate, salsa, salsa20_word_specification, spelled, two_lines,
+    words_of
+from native.List use get_or
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub two_lines_by : (a b c d s1 t1 b1 s2 t2 c1 s3 t3 d1 s4 t4 a1 : ℕ)
+    → s1 ≡ add a d
+    → t1 ≡ rotate s1 7
+    → b1 ≡ bit_xor b t1
+    → s2 ≡ add b1 a
+    → t2 ≡ rotate s2 9
+    → c1 ≡ bit_xor c t2
+    → s3 ≡ add c1 b1
+    → t3 ≡ rotate s3 13
+    → d1 ≡ bit_xor d t3
+    → s4 ≡ add d1 c1
+    → t4 ≡ rotate s4 18
+    → a1 ≡ bit_xor a t4
+    → (a1, b1, c1, d1) ≡ two_lines a b c d
+unfolding two_lines
+two_lines_by a b c d s1 t1 b1 s2 t2 c1 s3 t3 d1 s4 t4 a1 is_s1 is_t1 is_b1 is_s2 is_t2 is_c1 is_s3 is_t3 is_d1 is_s4
+    is_t4 is_a1 =
+    rw (is_a1, is_t4, is_s4, is_d1, is_t3, is_s3, is_c1, is_t2, is_s2, is_b1, is_t1, is_s1) refl
+
+abbrev pub Four : Type 0
+Four = ℕ × ℕ × ℕ × ℕ
+
+-- The words after the second half of a double round, and before it
+abbrev pub from_rows : (p q r t : Four) → Words
+from_rows p q r t = record {
+  x0 = p.0; x1 = p.1; x2 = p.2; x3 = p.3;
+  x4 = q.3; x5 = q.0; x6 = q.1; x7 = q.2;
+  x8 = r.2; x9 = r.3; x10 = r.0; x11 = r.1;
+  x12 = t.1; x13 = t.2; x14 = t.3; x15 = t.0;
+}
+
+abbrev pub rows : (a b c d : Four) → Words
+rows a b c d =
+    from_rows (two_lines a.0 b.3 c.2 d.1) (two_lines b.0 c.3 d.2 a.1) (two_lines c.0 d.3 a.2 b.1)
+      (two_lines d.0 a.3 b.2 c.1)
+
+pub double_by : (x : Words) (a b c d p q r t : Four)
+    → a ≡ two_lines x.x0 x.x4 x.x8 x.x12
+    → b ≡ two_lines x.x5 x.x9 x.x13 x.x1
+    → c ≡ two_lines x.x10 x.x14 x.x2 x.x6
+    → d ≡ two_lines x.x15 x.x3 x.x7 x.x11
+    → p ≡ two_lines a.0 b.3 c.2 d.1
+    → q ≡ two_lines b.0 c.3 d.2 a.1
+    → r ≡ two_lines c.0 d.3 a.2 b.1
+    → t ≡ two_lines d.0 a.3 b.2 c.1
+    → from_rows p q r t ≡ double_round x
+unfolding double_round
+double_by x a b c d p q r t is_a is_b is_c is_d is_p is_q is_r is_t =
+    (λ i. from_rows (is_p i) (is_q i) (is_r i) (is_t i)) ∙ λ i. rows (is_a i) (is_b i) (is_c i) (is_d i)
+
+-- Every lane is a word.
+pub record Small (s : Rows) : Type 0 where
+  pub a : (k : ℕ) → k < 4 → get_or s.a k 0 < 2 ^ 32
+  pub b : (k : ℕ) → k < 4 → get_or s.b k 0 < 2 ^ 32
+  pub c : (k : ℕ) → k < 4 → get_or s.c k 0 < 2 ^ 32
+  pub d : (k : ℕ) → k < 4 → get_or s.d k 0 < 2 ^ 32
+
+-- The words of a block come back from its bytes.
+pub words_back : (s : Rows) → Small s → words_of (bytes_in s) ≡ state_of s
+unfolding bytes_in
+words_back s small =
+    let x : Words = state_of s in
+    let all : List ℕ =
+      [ x.x0, x.x1, x.x2, x.x3, x.x4, x.x5, x.x6, x.x7, x.x8, x.x9, x.x10, x.x11, x.x12, x.x13, x.x14, x.x15 ] in
+    λ i. record {
+      x0 = word_spelled all 0 omega (small.a 0 omega) i; x5 = word_spelled all 5 omega (small.a 1 omega) i;
+      x10 = word_spelled all 10 omega (small.a 2 omega) i; x15 = word_spelled all 15 omega (small.a 3 omega) i;
+      x4 = word_spelled all 4 omega (small.b 0 omega) i; x9 = word_spelled all 9 omega (small.b 1 omega) i;
+      x14 = word_spelled all 14 omega (small.b 2 omega) i; x3 = word_spelled all 3 omega (small.b 3 omega) i;
+      x8 = word_spelled all 8 omega (small.c 0 omega) i; x13 = word_spelled all 13 omega (small.c 1 omega) i;
+      x2 = word_spelled all 2 omega (small.c 2 omega) i; x7 = word_spelled all 7 omega (small.c 3 omega) i;
+      x12 = word_spelled all 12 omega (small.d 0 omega) i; x1 = word_spelled all 1 omega (small.d 1 omega) i;
+      x6 = word_spelled all 6 omega (small.d 2 omega) i; x11 = word_spelled all 11 omega (small.d 3 omega) i;
+    }
+
+pub salsa_by : (s out : Rows) (t1 t2 t3 t4 : Words)
+    → Small s
+    → t1 ≡ double_round (state_of s)
+    → t2 ≡ double_round t1
+    → t3 ≡ double_round t2
+    → t4 ≡ double_round t3
+    → state_of out ≡ add_words t4 (state_of s)
+    → bytes_in out ≡ salsa (bytes_in s)
+unfolding bytes_in salsa salsa20_word_specification
+salsa_by s out t1 t2 t3 t4 small is_1 is_2 is_3 is_4 is_out =
+    let four : t4 ≡ double_round (double_round (double_round (double_round (state_of s)))) =
+      is_4 ∙ ap double_round (is_3 ∙ ap double_round (is_2 ∙ ap double_round is_1)) in
+    ap bytes_of (is_out ∙ ap (λ t. add_words t (state_of s)) four)
+    ∙ ap (λ x. bytes_of (salsa20_word_specification x)) (sym (words_back s small))

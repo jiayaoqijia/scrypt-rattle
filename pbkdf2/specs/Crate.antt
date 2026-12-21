@@ -1,0 +1,23 @@
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the Rust crate `pbkdf2` gives where RFC 8018 gives nothing: for a key that is longer than (2 ^ 32 - 1) * 32
+-- bytes.
+--
+-- The crate keeps the block's number in 32 bits. In a release build the number after 2 ^ 32 - 1 is 0, and so on from
+-- there, so the blocks come again. A debug build of the crate panics there instead. This port does what the release
+-- build does.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌^◌
+from Rattle.pbkdf2.specs.Rfc use block_count, f
+from native.List use take
+from std.List use List, [], ◌++◌
+
+-- The blocks, with numbers that wrap
+unfoldable pub wrapped_blocks : (P S : List ℕ) (c l : ℕ) → List ℕ
+wrapped_blocks P S c zero = []
+wrapped_blocks P S c (suc l) = wrapped_blocks P S c l ++ f P S c (suc l % 2 ^ 32)
+
+-- The first `len` bytes of them. `lemmas/Lists.antt` proves that this is the RFC's key if `len` isn't above `longest`.
+unfoldable pub derived : (P S : List ℕ) (c len : ℕ) → List ℕ
+derived P S c len = take len (wrapped_blocks P S c (block_count len))

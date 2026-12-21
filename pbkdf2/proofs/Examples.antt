@@ -1,0 +1,36 @@
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A test vector of RFC 7914, section 11, for PBKDF2 with one round. The proof checker computes it from the definitions
+-- in `specs/Rfc.antt` and in the standards of HMAC and SHA-256. So it tests those, and not the code.
+
+from Prim.Native.Nat use ℕ
+from Rattle.hmac_sha2.specs.Fips use each_xor, key0, mac
+from Rattle.pbkdf2.specs.Rfc use blocks, f, pbkdf2, u, xor
+from Rattle.sha256.specs.Fips use
+    big_sigma0, big_sigma1, bytes_of, ch, compress, digest, expand, hash, iv256, k256, maj, padding, round, rounds,
+    schedule, small_sigma0, small_sigma1, sums, word_at
+from native.List use replicate
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- "passwd" and "salt"
+abbrev password : List ℕ
+password = [ 0x70, 0x61, 0x73, 0x73, 0x77, 0x64 ]
+
+abbrev salt : List ℕ
+salt = [ 0x73, 0x61, 0x6c, 0x74 ]
+
+abbrev key : List ℕ
+key = [
+      0x55, 0xac, 0x04, 0x6e, 0x56, 0xe3, 0x08, 0x9f, 0xec, 0x16, 0x91, 0xc2, 0x25, 0x44, 0xb6, 0x05,
+      0xf9, 0x41, 0x85, 0x21, 0x6d, 0xde, 0x04, 0x65, 0xe6, 0x8b, 0x9d, 0x57, 0xc2, 0x0d, 0xac, 0xbc,
+      0x49, 0xca, 0x9c, 0xcc, 0xf1, 0x79, 0xb6, 0x45, 0x99, 0x16, 0x64, 0xb3, 0x9d, 0x77, 0xef, 0x31,
+      0x7c, 0x71, 0xb8, 0x45, 0xb1, 0xe3, 0x0b, 0xd5, 0x09, 0x11, 0x20, 0x41, 0xd3, 0xa1, 0x97, 0x83
+    ]
+
+pub pbkdf2_example : pbkdf2 password salt 1 64 ≡ key
+unfolding
+    big_sigma0 big_sigma1 blocks bytes_of ch compress digest each_xor expand f hash iv256 k256 key0 mac maj padding
+    pbkdf2 replicate round rounds schedule small_sigma0 small_sigma1 sums u word_at xor
+pbkdf2_example = refl

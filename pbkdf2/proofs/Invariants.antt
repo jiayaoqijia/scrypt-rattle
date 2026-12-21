@@ -1,0 +1,43 @@
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌-◌, ◌≤◌
+from Rattle.hmac_sha2.specs use Keyed256, key0
+from Rattle.pbkdf2.crate.given use block-given, pbkdf2_hmac-given, xor-given
+use Rattle.pbkdf2.specs as specs
+from Rattle.sha256.specs use iv256, sha256
+from native.List use length, take
+from std.List use List, []
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub xor {𝓁} : xor-given {𝓁, _}
+xor = record {
+  loop-i = λ now.
+    (now.i ≤ 32) × (length now.out ≡ 32)
+    × (take now.i now.out ≡ specs.xor (take now.i now.x.now) (take now.i now.y.now));
+  loop-i-measure = λ now. 32 - now.i;
+}
+
+abbrev pub block {𝓁} : block-given {𝓁, _}
+block = record {
+  loop-j = λ now.
+    (1 ≤ now.j) × ((now.j ≤ now.rounds) ⊎ (now.j ≡ 1))
+    × ((P : List ℕ) →
+        Keyed256 iv256 (key0 sha256 64 P) [] now.keyed.now.md_ctx now.keyed.now.i_ctx now.keyed.now.o_ctx →
+        (now.sum ≡ specs.f P now.salt.now now.j now.i) × (now.last ≡ specs.u P now.salt.now now.i now.j));
+  loop-j-measure = λ now. now.rounds - now.j;
+}
+
+abbrev pub pbkdf2_hmac {𝓁} : pbkdf2_hmac-given {𝓁, _}
+pbkdf2_hmac = record {
+  loop-i = λ now.
+    (now.i ≤ now.full) × (length now.res.old ≡ now.len)
+    × (take (32 * now.i) now.res.old ≡ specs.wrapped_blocks now.password.now now.salt.now now.rounds now.i);
+  loop-i-measure = λ now. now.full - now.i;
+}

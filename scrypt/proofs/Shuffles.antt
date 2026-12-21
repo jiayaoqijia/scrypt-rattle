@@ -1,0 +1,49 @@
+-- Copyright 2026 The chacha20-rattle Authors
+-- Copyright 2026 The blake3-rattle Authors
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the shuffles of vectors make. The checker computes them once it sees the lanes one by one.
+
+from Prim.Native.Nat use ℕ
+from Rattle.scrypt.specs.Internal use lane_of
+from native.List use get_or, length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub four : (lane : ℕ → ℕ) → List ℕ
+four lane = lane 0 ∷ lane 1 ∷ lane 2 ∷ lane 3 ∷ []
+
+pub spell4 : (a : List ℕ) → length a ≡ 4 → a ≡ four (lane_of a)
+spell4 [] is = absurd omega
+spell4 (a0 ∷ []) is = absurd omega
+spell4 (a0 ∷ a1 ∷ []) is = absurd omega
+spell4 (a0 ∷ a1 ∷ a2 ∷ []) is = absurd omega
+spell4 (a0 ∷ a1 ∷ a2 ∷ a3 ∷ []) is = refl
+spell4 (a0 ∷ a1 ∷ a2 ∷ a3 ∷ x ∷ rest) is = absurd omega
+
+-- The lanes of one vector in this order, and the orders that turn a row by 1, 2 or 3 places
+abbrev pub swizzled : (order a : List ℕ) → List ℕ
+swizzled order a = four (λ i. lane_of a (get_or order i 0))
+
+abbrev pub by_1 : List ℕ
+by_1 = [ 1, 2, 3, 0 ]
+
+abbrev pub by_2 : List ℕ
+by_2 = [ 2, 3, 0, 1 ]
+
+abbrev pub by_3 : List ℕ
+by_3 = [ 3, 0, 1, 2 ]
+
+-- The code's `swizzle` takes its vector twice.
+abbrev twice : (order a : List ℕ) → List ℕ
+twice order a = four (λ i. get_or (a ++ a) (get_or order i 0) 0)
+
+pub is_by_1 : (a : List ℕ) → length a ≡ 4 → twice by_1 a ≡ swizzled by_1 a
+is_by_1 a is i = twice by_1 (spell4 a is i)
+
+pub is_by_2 : (a : List ℕ) → length a ≡ 4 → twice by_2 a ≡ swizzled by_2 a
+is_by_2 a is i = twice by_2 (spell4 a is i)
+
+pub is_by_3 : (a : List ℕ) → length a ≡ 4 → twice by_3 a ≡ swizzled by_3 a
+is_by_3 a is i = twice by_3 (spell4 a is i)

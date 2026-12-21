@@ -1,0 +1,12 @@
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the contracts of the steps inside this crate say. `pbkdf2_hmac` and `pbkdf2_hmac_array` don't mention it.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from native.List use drop, length, take
+from std.List use List, ◌++◌
+
+-- `old` with `new` written over it from `at` on
+abbrev pub paste : ℕ → List ℕ → List ℕ → List ℕ
+paste at old new = take at old ++ (new ++ drop (at + length new) old)

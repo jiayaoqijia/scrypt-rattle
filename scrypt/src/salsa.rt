@@ -1,0 +1,124 @@
+// Copyright 2026 The chacha20-rattle Authors
+// Copyright 2026 The blake3-rattle Authors
+// Copyright 2026 The scrypt-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The Salsa20/8 core, with one block of 64 bytes in four vectors.
+
+use std::marker::Model;
+use std::simd::u32x4;
+
+ghost { from Rattle.pbkdf2.specs use xor };
+
+/// A block. `specs.state_of` says which word is where.
+#[derive(Clone, Copy)]
+pub(crate) struct Rows {
+    pub a: u32x4,
+    pub b: u32x4,
+    pub c: u32x4,
+    pub d: u32x4,
+}
+
+impl Model for Rows {
+    ghost Value = { specs.Rows };
+    ghost Rows = { λ a b c d. record { a = a; b = b; c = c; d = d } };
+}
+
+impl Rows {
+    /// 64 bytes of 0
+    pub(crate) fn zero() -> Rows {
+        let none = u32x4::splat(0);
+        Rows { a: none, b: none, c: none, d: none }
+    }
+}
+
+#[inline(always)]
+fn plus(x: u32x4, y: u32x4) -> u32x4
+    ensures { (k : ℕ) → specs.lane_of result k ≡ specs.add (specs.lane_of x k) (specs.lane_of y k) }
+{
+    x + y
+}
+
+#[inline(always)]
+fn both(x: u32x4, y: u32x4) -> u32x4
+    ensures { (k : ℕ) → specs.lane_of result k ≡ bit_xor (specs.lane_of x k) (specs.lane_of y k) }
+{
+    x ^ y
+}
+
+#[inline(always)]
+fn turn7(x: u32x4) -> u32x4
+    ensures { (k : ℕ) → specs.lane_of result k ≡ specs.rotate (specs.lane_of x k) 7 }
+{
+    (x << u32x4::splat(7)) + (x >> u32x4::splat(25))
+}
+
+#[inline(always)]
+fn turn9(x: u32x4) -> u32x4
+    ensures { (k : ℕ) → specs.lane_of result k ≡ specs.rotate (specs.lane_of x k) 9 }
+{
+    (x << u32x4::splat(9)) + (x >> u32x4::splat(23))
+}
+
+#[inline(always)]
+fn turn13(x: u32x4) -> u32x4
+    ensures { (k : ℕ) → specs.lane_of result k ≡ specs.rotate (specs.lane_of x k) 13 }
+{
+    (x << u32x4::splat(13)) + (x >> u32x4::splat(19))
+}
+
+#[inline(always)]
+fn turn18(x: u32x4) -> u32x4
+    ensures { (k : ℕ) → specs.lane_of result k ≡ specs.rotate (specs.lane_of x k) 18 }
+{
+    (x << u32x4::splat(18)) + (x >> u32x4::splat(14))
+}
+
+/// Two lines of the RFC's code in each lane
+#[inline(always)]
+fn two_lines(a: u32x4, b: u32x4, c: u32x4, d: u32x4) -> (u32x4, u32x4, u32x4, u32x4)
+    ensures {
+        (k : ℕ)
+        → (specs.lane_of result.0 k, specs.lane_of result.1 k, specs.lane_of result.2 k, specs.lane_of result.3 k)
+          ≡ specs.two_lines (specs.lane_of a k) (specs.lane_of b k) (specs.lane_of c k) (specs.lane_of d k)
+    }
+{
+    let b1 = both(b, turn7(plus(a, d)));
+    let c1 = both(c, turn9(plus(b1, a)));
+    let d1 = both(d, turn13(plus(c1, b1)));
+    let a1 = both(a, turn18(plus(d1, c1)));
+    (a1, b1, c1, d1)
+}
+
+/// The columns, and then the rows, for which three vectors are turned and change places.
+#[inline(always)]
+fn double_round(s: Rows) -> Rows
+    ensures { specs.state_of result ≡ specs.double_round (specs.state_of s) }
+{
+    let (a1, b1, c1, d1) = two_lines(s.a, s.b, s.c, s.d);
+    let b2 = d1.swizzle([1, 2, 3, 0]);
+    let c2 = c1.swizzle([2, 3, 0, 1]);
+    let d2 = b1.swizzle([3, 0, 1, 2]);
+    let (a3, b3, c3, d3) = two_lines(a1, b2, c2, d2);
+    let b4 = d3.swizzle([1, 2, 3, 0]);
+    let c4 = c3.swizzle([2, 3, 0, 1]);
+    let d4 = b3.swizzle([3, 0, 1, 2]);
+    Rows { a: a3, b: b4, c: c4, d: d4 }
+}
+
+/// The Salsa20/8 core
+#[inline(always)]
+pub(crate) fn salsa(s: Rows) -> Rows
+    ensures { specs.bytes_in result ≡ specs.salsa (specs.bytes_in s) }
+{
+    let t = double_round(double_round(double_round(double_round(s))));
+    Rows { a: plus(t.a, s.a), b: plus(t.b, s.b), c: plus(t.c, s.c), d: plus(t.d, s.d) }
+}
+
+/// The exclusive or of two blocks
+#[inline(always)]
+pub(crate) fn xor_rows(s: Rows, t: Rows) -> Rows
+    ensures { specs.bytes_in result ≡ xor (specs.bytes_in s) (specs.bytes_in t) }
+{
+    Rows { a: both(s.a, t.a), b: both(s.b, t.b), c: both(s.c, t.c), d: both(s.d, t.d) }
+}

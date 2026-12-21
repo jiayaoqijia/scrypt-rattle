@@ -1,0 +1,93 @@
+// Copyright 2026 The scrypt-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! From bytes to blocks and back.
+
+use crate::salsa::Rows;
+use core::slice::copy_chunk_at;
+use std::simd::u32x4;
+
+ghost { from Rattle.pbkdf2.specs use paste };
+
+/// The 16 words of the 64 bytes of `b` from `at` on
+fn words_at(b: &[u8], at: usize) -> [u32; 16]
+    requires { at + 64 ≤ length b.now }
+    ensures { specs.spelled result ≡ take 64 (drop at b.now) }
+{
+    let mut words = [0; 16];
+    let mut k = 0;
+    while k < 16 {
+        words[k] = u32::from_le_bytes(copy_chunk_at::<u8, 4>(b, at + 4 * k));
+        k += 1;
+    }
+    words
+}
+
+/// 16 words in four vectors
+fn from_words(w: &[u32; 16]) -> Rows
+    ensures { specs.bytes_in result ≡ specs.spelled w.now }
+{
+    Rows {
+        a: u32x4::from_array([w[0], w[5], w[10], w[15]]),
+        b: u32x4::from_array([w[4], w[9], w[14], w[3]]),
+        c: u32x4::from_array([w[8], w[13], w[2], w[7]]),
+        d: u32x4::from_array([w[12], w[1], w[6], w[11]]),
+    }
+}
+
+/// The words of a block, in their order
+fn to_words(s: Rows) -> [u32; 16]
+    ensures { specs.spelled result ≡ specs.bytes_in s }
+{
+    let a = s.a.to_array();
+    let b = s.b.to_array();
+    let c = s.c.to_array();
+    let d = s.d.to_array();
+    [a[0], d[1], c[2], b[3], b[0], a[1], d[2], c[3], c[0], b[1], a[2], d[3], d[0], c[1], b[2], a[3]]
+}
+
+/// Writes 16 words into `b` from `at` on.
+fn put_words(words: &[u32; 16], b: &mut [u8], at: usize)
+    requires { at + 64 ≤ length b.old }
+    ensures { b.new ≡ paste at b.old (specs.spelled words.now) }
+{
+    let mut k = 0;
+    while k < 16 {
+        put(b, at + 4 * k, &words[k].to_le_bytes());
+        k += 1;
+    }
+}
+
+/// Writes `source` into `target` from `at` on.
+#[inline(always)]
+fn put(target: &mut [u8], at: usize, source: &[u8])
+    requires { at + length source.now ≤ length target.old }
+    ensures { target.new ≡ paste at target.old source.now }
+{
+    target.split_at_mut(at).1.split_at_mut(source.len()).0.copy_from_slice(source);
+}
+
+/// Reads all bytes of `b` into the blocks of `x`.
+pub(crate) fn read_all(b: &[u8], x: &mut [Rows])
+    requires { length b.now ≡ 64 * length x.old }
+    ensures length { length x.new ≡ length x.old }
+    ensures value { specs.bytes_in_all x.new ≡ b.now }
+{
+    let mut i = 0;
+    while i < x.len() {
+        x[i] = from_words(&words_at(b, 64 * i));
+        i += 1;
+    }
+}
+
+/// Writes the blocks of `x` over the bytes of `b`.
+pub(crate) fn write_all(x: &[Rows], b: &mut [u8])
+    requires { length b.old ≡ 64 * length x.now }
+    ensures { b.new ≡ specs.bytes_in_all x.now }
+{
+    let mut i = 0;
+    while i < x.len() {
+        put_words(&to_words(x[i]), b, 64 * i);
+        i += 1;
+    }
+}

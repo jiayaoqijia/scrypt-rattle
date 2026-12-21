@@ -1,0 +1,567 @@
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves. The other files here have the lemmas that they cite.
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Bytes
+pub mod Examples
+pub mod Lanes
+pub mod Mixing
+pub mod Rom
+pub mod Rounds
+pub mod Shuffles
+pub mod Spelling
+pub mod Whole
+
+from Prim.Native.Nat use bit_xor, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.pbkdf2.specs.Internal use paste
+from Rattle.pbkdf2.specs.Lemmas.Lists use put-is
+from Rattle.scrypt.crate.needs use
+    bytes-from_words-returns-goal, bytes-put-returns-goal, bytes-put_words-loop-k-init-goal,
+    bytes-put_words-loop-k-preserved-goal, bytes-read_all-loop-i-init-goal, bytes-read_all-loop-i-preserved-goal,
+    bytes-read_all-returns-goal, bytes-to_words-returns-goal, bytes-words_at-loop-k-preserved-goal,
+    bytes-write_all-loop-i-init-goal, bytes-write_all-loop-i-preserved-goal, bytes-write_all-returns-goal,
+    mix-block_mix-loop-i-init-goal, mix-block_mix-loop-i-preserved-goal, mix-block_mix-returns-goal,
+    params-impl-Params-n-overflow_shl-result-goal, params-impl-Params-new-returns-then-log_n-ge57-clause-takes-goal,
+    romix-fill-loop-i-init-goal, romix-fill-loop-i-preserved-goal, romix-integerify-overflow_sub-result-goal,
+    romix-integerify-returns-goal, romix-ro_mix-overflow_shl-log_n-goal, romix-stir-integerify-j-requires-goal,
+    romix-stir-loop-i-init-goal, romix-stir-loop-i-preserved-goal, romix-stir-overflow_shl-n-goal,
+    romix-xor_all-loop-i-init-goal, romix-xor_all-loop-i-preserved-goal, romix-xor_all-returns-goal,
+    salsa-both-returns-goal, salsa-double_round-returns-goal, salsa-plus-returns-goal, salsa-salsa-returns-goal,
+    salsa-turn13-returns-goal, salsa-turn18-returns-goal, salsa-turn7-returns-goal, salsa-turn9-returns-goal,
+    salsa-two_lines-returns-goal, salsa-xor_rows-returns-goal, scrypt-loop-i-init-goal,
+    scrypt-loop-i-preserved-goal, scrypt-overflow_shl-v-goal, scrypt-returns-clause-derived-goal
+from Rattle.scrypt.crate.proofs.Bytes use
+    all-none, block-read, block-written, block-xored, paste-none, word-read, word-written
+from Rattle.scrypt.crate.proofs.Lanes use lane_of_zip, shl, shr, turn_13, turn_18, turn_7, turn_9, turn_by
+from Rattle.scrypt.crate.proofs.Mixing use evens-written, mix-done, mix-start, mix-turn, odds-written
+from Rattle.scrypt.crate.proofs.Rom use
+    few, filled-more, filled-none, last_row, low_part, power, rom-next, rom-start, some_power, stir-next, stir-start
+from Rattle.scrypt.crate.proofs.Rounds use Small, double_by, salsa_by, two_lines_by
+from Rattle.scrypt.crate.proofs.Shuffles use by_1, by_2, by_3, is_by_1, is_by_2, is_by_3, swizzled
+from Rattle.scrypt.crate.proofs.Spelling use as_table, held, spelled-xor, table
+from Rattle.scrypt.crate.proofs.Whole use parts-all, parts-more, parts-none, scrypt_is
+from Rattle.pbkdf2.specs.Rfc use longest, pbkdf2, xor
+use Rattle.scrypt.specs as specs
+from Rattle.scrypt.specs.Internal use Filled, Rows, bytes_in, bytes_in_all, lane_of, state_of
+from Rattle.scrypt.specs.Rfc use
+    Words, add, add_words, bytes_of, double_round, joined, lane, mix_x, mix_y, ro_mix, rom_v, salsa, spelled, two_lines
+from native.List use
+    drop, drop_of_length-le, get_elem?, get_or, length, length-set, take, take_of_length-le
+from native.Nat use one-le-pow
+from std.List use List, [], append-nil, append_assoc, zip_with, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+-- ---- `salsa.rt`
+
+pub salsa-plus-returns {𝓁} : salsa-plus-returns-goal {𝓁}
+salsa-plus-returns known k =
+    ap (λ it. get_or it k 0) known.add.ensures.value
+    ∙ lane_of_zip add refl known.args.x known.args.y k (known.ranges.x-length ∙ sym known.ranges.y-length)
+
+pub salsa-both-returns {𝓁} : salsa-both-returns-goal {𝓁}
+salsa-both-returns known k =
+    ap (λ it. get_or it k 0) known.bitxor.ensures.value
+    ∙ lane_of_zip bit_xor refl known.args.x known.args.y k (known.ranges.x-length ∙ sym known.ranges.y-length)
+
+pub salsa-turn7-returns {𝓁} : salsa-turn7-returns-goal {𝓁}
+salsa-turn7-returns known =
+    turn_by 4 7 25 refl refl turn_7 known.args.x known.shl.result known.shr.result known.add.result
+      (known.shl.ensures.value ∙ ap (zip_with shl known.args.x) known.splat.ensures.value)
+      (known.shr.ensures.value ∙ ap (zip_with shr known.args.x) known.splat-2.ensures.value) known.add.ensures.value
+      known.ranges.x-length known.shl.range-length known.shr.range-length known.ranges.x-lanes
+
+pub salsa-turn9-returns {𝓁} : salsa-turn9-returns-goal {𝓁}
+salsa-turn9-returns known =
+    turn_by 4 9 23 refl refl turn_9 known.args.x known.shl.result known.shr.result known.add.result
+      (known.shl.ensures.value ∙ ap (zip_with shl known.args.x) known.splat.ensures.value)
+      (known.shr.ensures.value ∙ ap (zip_with shr known.args.x) known.splat-2.ensures.value) known.add.ensures.value
+      known.ranges.x-length known.shl.range-length known.shr.range-length known.ranges.x-lanes
+
+pub salsa-turn13-returns {𝓁} : salsa-turn13-returns-goal {𝓁}
+salsa-turn13-returns known =
+    turn_by 4 13 19 refl refl turn_13 known.args.x known.shl.result known.shr.result known.add.result
+      (known.shl.ensures.value ∙ ap (zip_with shl known.args.x) known.splat.ensures.value)
+      (known.shr.ensures.value ∙ ap (zip_with shr known.args.x) known.splat-2.ensures.value) known.add.ensures.value
+      known.ranges.x-length known.shl.range-length known.shr.range-length known.ranges.x-lanes
+
+pub salsa-turn18-returns {𝓁} : salsa-turn18-returns-goal {𝓁}
+salsa-turn18-returns known =
+    turn_by 4 18 14 refl refl turn_18 known.args.x known.shl.result known.shr.result known.add.result
+      (known.shl.ensures.value ∙ ap (zip_with shl known.args.x) known.splat.ensures.value)
+      (known.shr.ensures.value ∙ ap (zip_with shr known.args.x) known.splat-2.ensures.value) known.add.ensures.value
+      known.ranges.x-length known.shl.range-length known.shr.range-length known.ranges.x-lanes
+
+pub salsa-two_lines-returns {𝓁} : salsa-two_lines-returns-goal {𝓁}
+salsa-two_lines-returns known k =
+    two_lines_by _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (known.plus.ensures.value k) (known.turn7.ensures.value k)
+      (known.both-b1.ensures.value k) (known.plus-2.ensures.value k) (known.turn9.ensures.value k)
+      (known.both-c1.ensures.value k) (known.plus-3.ensures.value k) (known.turn13.ensures.value k)
+      (known.both-d1.ensures.value k) (known.plus-4.ensures.value k) (known.turn18.ensures.value k)
+      (known.both-a1.ensures.value k)
+
+pub salsa-double_round-returns {𝓁} : salsa-double_round-returns-goal {𝓁}
+salsa-double_round-returns known =
+    let s : Rows =
+      record { a = known.fields_of-s.a; b = known.fields_of-s.b; c = known.fields_of-s.c; d = known.fields_of-s.d } in
+    let one = known.two_lines-a1 in
+    let two = known.two_lines-a3 in
+    let b2 = known.b2.is ∙ is_by_1 one.result.3 one.range-field-3-length in
+    let c2 = known.c2.is ∙ is_by_2 one.result.2 one.range-field-2-length in
+    let d2 = known.d2.is ∙ is_by_3 one.result.1 one.range-field-1-length in
+    let b4 = known.b4.is ∙ is_by_1 two.result.3 two.range-field-3-length in
+    let c4 = known.c4.is ∙ is_by_2 two.result.2 two.range-field-2-length in
+    let d4 = known.d4.is ∙ is_by_3 two.result.1 two.range-field-1-length in
+    let second : (k : ℕ)
+        → (lane_of two.result.0 k, lane_of two.result.1 k, lane_of two.result.2 k, lane_of two.result.3 k)
+          ≡ two_lines (lane_of one.result.0 k) (lane_of (swizzled by_1 one.result.3) k)
+              (lane_of (swizzled by_2 one.result.2) k) (lane_of (swizzled by_3 one.result.1) k) = λ k.
+      two.ensures.value k
+      ∙ λ i. two_lines (lane_of one.result.0 k) (lane_of (b2 i) k) (lane_of (c2 i) k) (lane_of (d2 i) k) in
+    (λ i. state_of (record { a = two.result.0; b = b4 i; c = c4 i; d = d4 i }))
+    ∙ double_by (state_of s) _ _ _ _ _ _ _ _ (one.ensures.value 0) (one.ensures.value 1) (one.ensures.value 2)
+        (one.ensures.value 3) (second 0) (second 1) (second 2) (second 3)
+    ∙ λ i. double_round (state_of (sym known.fields_of-s.is i))
+
+pub salsa-salsa-returns {𝓁} : salsa-salsa-returns-goal {𝓁}
+unfolding add_words
+salsa-salsa-returns known =
+    let small = known.ranges-fields_of-s in
+    let s : Rows =
+      record { a = known.fields_of-s.a; b = known.fields_of-s.b; c = known.fields_of-s.c; d = known.fields_of-s.d } in
+    let t : Rows =
+      record { a = known.fields_of-t.a; b = known.fields_of-t.b; c = known.fields_of-t.c; d = known.fields_of-t.d } in
+    let a = known.plus.ensures.value in
+    let b = known.plus-2.ensures.value in
+    let c = known.plus-3.ensures.value in
+    let d = known.plus-4.ensures.value in
+    salsa_by s
+      (record { a = known.plus.result; b = known.plus-2.result; c = known.plus-3.result; d = known.plus-4.result })
+      _ _ _ (state_of t) (record { a = small.s-a-lanes; b = small.s-b-lanes; c = small.s-c-lanes; d = small.s-d-lanes })
+      (known.double_round.ensures.value ∙ ap (λ it. double_round (state_of it)) known.fields_of-s.is)
+      known.double_round-2.ensures.value known.double_round-3.ensures.value
+      (ap state_of (sym known.fields_of-t.is) ∙ known.double_round-t.ensures.value)
+      (λ i. record {
+        x0 = a 0 i; x5 = a 1 i; x10 = a 2 i; x15 = a 3 i; x4 = b 0 i; x9 = b 1 i; x14 = b 2 i; x3 = b 3 i;
+        x8 = c 0 i; x13 = c 1 i; x2 = c 2 i; x7 = c 3 i; x12 = d 0 i; x1 = d 1 i; x6 = d 2 i; x11 = d 3 i;
+      })
+    ∙ ap (λ it. salsa (bytes_in it)) (sym known.fields_of-s.is)
+
+-- The words of a block as a list
+listed : Words → List ℕ
+listed x =
+    [ x.x0, x.x1, x.x2, x.x3, x.x4, x.x5, x.x6, x.x7, x.x8, x.x9, x.x10, x.x11, x.x12, x.x13, x.x14, x.x15 ]
+
+pub salsa-xor_rows-returns {𝓁} : salsa-xor_rows-returns-goal {𝓁}
+unfolding bytes_in xor listed
+salsa-xor_rows-returns known =
+    let s : Words =
+      state_of
+        (record {
+          a = known.fields_of-s.a; b = known.fields_of-s.b; c = known.fields_of-s.c; d = known.fields_of-s.d;
+        }) in
+    let t : Words =
+      state_of
+        (record {
+          a = known.fields_of-t.a; b = known.fields_of-t.b; c = known.fields_of-t.c; d = known.fields_of-t.d;
+        }) in
+    let a = known.both.ensures.value in
+    let b = known.both-2.ensures.value in
+    let c = known.both-3.ensures.value in
+    let d = known.both-4.ensures.value in
+    (λ i. spelled
+      [ a 0 i, d 1 i, c 2 i, b 3 i, b 0 i, a 1 i, d 2 i, c 3 i,
+        c 0 i, b 1 i, a 2 i, d 3 i, d 0 i, c 1 i, b 2 i, a 3 i ])
+    ∙ spelled-xor (listed s) (listed t) refl
+    ∙ λ i. xor (bytes_in (sym known.fields_of-s.is i)) (bytes_in (sym known.fields_of-t.is i))
+
+-- ---- `bytes.rt`
+
+pub bytes-from_words-returns {𝓁} : bytes-from_words-returns-goal {𝓁}
+unfolding bytes_in
+bytes-from_words-returns known =
+    let w : List ℕ = known.args.w.now in
+    let a = known.from_array.ensures.value in
+    let b = known.from_array-2.ensures.value in
+    let c = known.from_array-3.ensures.value in
+    let d = known.from_array-4.ensures.value in
+    (λ i. bytes_in (record { a = a i; b = b i; c = c i; d = d i }))
+    ∙ (λ i. spelled
+      [ sym (held w 0 _ known.element-w.is) i, sym (held w 1 _ known.element-w-14.is) i,
+        sym (held w 2 _ known.element-w-11.is) i, sym (held w 3 _ known.element-w-8.is) i,
+        sym (held w 4 _ known.element-w-5.is) i, sym (held w 5 _ known.element-w-2.is) i,
+        sym (held w 6 _ known.element-w-15.is) i, sym (held w 7 _ known.element-w-12.is) i,
+        sym (held w 8 _ known.element-w-9.is) i, sym (held w 9 _ known.element-w-6.is) i,
+        sym (held w 10 _ known.element-w-3.is) i, sym (held w 11 _ known.element-w-16.is) i,
+        sym (held w 12 _ known.element-w-13.is) i, sym (held w 13 _ known.element-w-10.is) i,
+        sym (held w 14 _ known.element-w-7.is) i, sym (held w 15 _ known.element-w-4.is) i ])
+    ∙ ap spelled (sym (as_table w 16 known.ranges.w-length))
+
+pub bytes-to_words-returns {𝓁} : bytes-to_words-returns-goal {𝓁}
+unfolding bytes_in
+bytes-to_words-returns known =
+    let a = known.to_array-a.ensures.value in
+    let b = known.to_array-b.ensures.value in
+    let c = known.to_array-c.ensures.value in
+    let d = known.to_array-d.ensures.value in
+    let at : (xs ys : List ℕ) (i x : ℕ) → xs ≡ ys → get_or xs i 0 ≡ x → x ≡ lane_of ys i = λ xs ys i x same is.
+      sym is ∙ ap (λ it. get_or it i 0) same in
+    let a0 = at _ _ 0 _ a (held _ 0 _ known.element-a.is) in
+    let d1 = at _ _ 1 _ d (held _ 1 _ known.element-d.is) in
+    let c2 = at _ _ 2 _ c (held _ 2 _ known.element-c.is) in
+    let b3 = at _ _ 3 _ b (held _ 3 _ known.element-b.is) in
+    let b0 = at _ _ 0 _ b (held _ 0 _ known.element-b-2.is) in
+    let a1 = at _ _ 1 _ a (held _ 1 _ known.element-a-2.is) in
+    let d2 = at _ _ 2 _ d (held _ 2 _ known.element-d-2.is) in
+    let c3 = at _ _ 3 _ c (held _ 3 _ known.element-c-2.is) in
+    let c0 = at _ _ 0 _ c (held _ 0 _ known.element-c-3.is) in
+    let b1 = at _ _ 1 _ b (held _ 1 _ known.element-b-3.is) in
+    let a2 = at _ _ 2 _ a (held _ 2 _ known.element-a-3.is) in
+    let d3 = at _ _ 3 _ d (held _ 3 _ known.element-d-3.is) in
+    let d0 = at _ _ 0 _ d (held _ 0 _ known.element-d-4.is) in
+    let c1 = at _ _ 1 _ c (held _ 1 _ known.element-c-4.is) in
+    let b2 = at _ _ 2 _ b (held _ 2 _ known.element-b-4.is) in
+    let a3 = at _ _ 3 _ a (held _ 3 _ known.element-a-4.is) in
+    (λ i. spelled
+      [ a0 i, d1 i, c2 i, b3 i, b0 i, a1 i, d2 i, c3 i, c0 i, b1 i, a2 i, d3 i, d0 i, c1 i, b2 i, a3 i ])
+    ∙ ap bytes_in (sym known.fields_of-s.is)
+
+pub bytes-words_at-loop-k-preserved {𝓁} : bytes-words_at-loop-k-preserved-goal {𝓁}
+bytes-words_at-loop-k-preserved known =
+    (omega (known.loop-k-test.is, known.k.is),
+      rw known.k.is
+        (word-read known.loop-k.words known.args.b.now known.copy_chunk_at.result known.args.at known.loop-k.k
+          known.from_le_bytes-words.result (at_bound known.loop-k.words known.loop-k.k known.element-words.is)
+          known.copy_chunk_at.ensures.value known.from_le_bytes-words.ensures.value.1 known.loop-k.invariant.1))
+
+pub bytes-put_words-loop-k-init {𝓁} : bytes-put_words-loop-k-init-goal {𝓁}
+bytes-put_words-loop-k-init known = (omega, paste-none known.args.b.old known.args.at)
+
+pub bytes-put_words-loop-k-preserved {𝓁} : bytes-put_words-loop-k-preserved-goal {𝓁}
+bytes-put_words-loop-k-preserved known =
+    (omega (known.loop-k-test.is, known.k.is),
+      rw known.k.is
+        (word-written known.args.words.now known.args.b.old known.loop-k.b known.borrow-put.new known.args.at
+          known.loop-k.k known.element-words.value known.ranges.words-length known.requires known.element-words.is
+          known.loop-k-test.is known.loop-k.invariant.1
+          (known.put.ensures.value
+          ∙ ap (paste (known.args.at + 4 * known.loop-k.k) known.loop-k.b) known.to_le_bytes.ensures.value)))
+
+pub bytes-put-returns {𝓁} : bytes-put-returns-goal {𝓁}
+bytes-put-returns known =
+    known.end-target
+    ∙ put-is known.args.target.old known.args.source.now known.borrow-split_at_mut.new
+        known.split_at_mut.result.0.old known.split_at_mut.result.0.new
+        known.split_at_mut.result.1.old known.split_at_mut.result.1.new
+        known.split_at_mut-2.result.0.new known.split_at_mut-2.result.1.old
+        known.split_at_mut-2.result.1.new known.args.at known.len.result known.len.ensures.value
+        known.split_at_mut.ensures.front known.split_at_mut.ensures.rest
+        known.split_at_mut.ensures.writes_back known.end-value-2.0 known.split_at_mut-2.ensures.rest
+        (known.end-value-2.1.0 ∙ known.split_at_mut-2.ensures.writes_back)
+        (known.end-value.0 ∙ known.copy_from_slice.ensures.value) known.end-value.1.0
+
+pub bytes-read_all-loop-i-init {𝓁} : bytes-read_all-loop-i-init-goal {𝓁}
+bytes-read_all-loop-i-init known = (omega, all-none known.args.x.old)
+
+pub bytes-read_all-loop-i-preserved {𝓁} : bytes-read_all-loop-i-preserved-goal {𝓁}
+bytes-read_all-loop-i-preserved known =
+    let below = at_bound known.loop-i.x known.loop-i.i known.element-x.is in
+      (omega (known.i.is, below, length-set known.loop-i.x known.loop-i.i known.from_words-x.result),
+        rw known.i.is
+          (block-read known.loop-i.x known.args.b.now known.loop-i.i known.from_words-x.result below
+            (known.from_words-x.ensures.value ∙ known.words_at.ensures.value) known.loop-i.invariant.1))
+
+pub bytes-read_all-returns {𝓁} : bytes-read_all-returns-goal {𝓁}
+bytes-read_all-returns known =
+    let all : known.loop-i.i ≡ length known.loop-i.x =
+      omega (known.loop-i-test.is, known.loop-i.invariant.0, known.len.ensures.value) in
+      ap bytes_in_all (known.end-x ∙ sym (take_of_length-le known.loop-i.x (omega all)))
+      ∙ known.loop-i.invariant.1
+      ∙ take_of_length-le known.args.b.now (omega (all, known.requires, known.loop-i.x-keeps_length))
+
+pub bytes-write_all-loop-i-init {𝓁} : bytes-write_all-loop-i-init-goal {𝓁}
+bytes-write_all-loop-i-init known =
+    (omega, ap (λ it. it ++ drop (64 * 0) known.args.b.old) (sym (all-none known.args.x.now)))
+
+pub bytes-write_all-loop-i-preserved {𝓁} : bytes-write_all-loop-i-preserved-goal {𝓁}
+bytes-write_all-loop-i-preserved known =
+    (omega (known.i.is, known.loop-i-test.is, known.len.ensures.value),
+      rw known.i.is
+        (block-written known.args.x.now known.args.b.old known.loop-i.b known.borrow-put_words.new
+          (spelled known.to_words.result) known.loop-i.i known.element-x.value known.element-x.is
+          known.loop-i.invariant.0 known.to_words.ensures.value known.loop-i.invariant.1 known.put_words.ensures.value))
+
+pub bytes-write_all-returns {𝓁} : bytes-write_all-returns-goal {𝓁}
+bytes-write_all-returns known =
+    let all : known.loop-i.i ≡ length known.args.x.now =
+      omega (known.loop-i-test.is, known.loop-i.invariant.0, known.len.ensures.value) in
+      known.end-b ∙ known.loop-i.invariant.1
+      ∙ (λ k.
+        bytes_in_all (take_of_length-le known.args.x.now {i = known.loop-i.i} (omega all) k)
+        ++ drop_of_length-le known.args.b.old {i = 64 * known.loop-i.i} (omega (all, known.requires)) k)
+      ∙ append-nil (bytes_in_all known.args.x.now)
+
+-- ---- `mix.rt`
+
+pub mix-block_mix-loop-i-init {𝓁} : mix-block_mix-loop-i-init-goal {𝓁}
+mix-block_mix-loop-i-init known =
+    (omega, mix-start known.args.input.now known.args.r known.element-input.value known.element-input.is,
+      λ k below. absurd (omega below), λ k below. absurd (omega below))
+
+pub mix-block_mix-loop-i-preserved {𝓁} : mix-block_mix-loop-i-preserved-goal {𝓁}
+mix-block_mix-loop-i-preserved known =
+    let B : List ℕ = bytes_in_all known.args.input.now in
+    let r : ℕ = known.args.r in
+    let i : ℕ = known.loop-i.i in
+    let size : length known.loop-i.output ≡ 2 * r = known.loop-i.output-keeps_length ∙ known.requires.output in
+    let even : bytes_in known.salsa-even.result ≡ mix_y r B (2 * i) =
+      mix-turn known.args.input.now r (2 * i) (suc (2 * i)) known.loop-i.x known.element-input-2.value
+        known.xor_rows.result known.salsa-even.result refl known.loop-i.invariant.1 known.element-input-2.is
+        known.xor_rows.ensures.value known.salsa-even.ensures.value in
+    let odd : (m : ℕ) → m ≡ suc (2 * i + 1) → bytes_in known.salsa-x.result ≡ mix_x r B m = λ m is.
+      mix-turn known.args.input.now r (2 * i + 1) m known.salsa-even.result known.element-input-3.value
+        known.xor_rows-2.result known.salsa-x.result is (even ∙ ap (mix_x r B) omega) known.element-input-3.is
+        known.xor_rows-2.ensures.value known.salsa-x.ensures.value in
+      rw known.i.is
+        (omega known.loop-i-test.is, odd (2 * (i + 1)) omega,
+          evens-written known.loop-i.output r i known.salsa-even.result known.salsa-x.result (mix_y r B) size
+            known.loop-i-test.is even known.loop-i.invariant.2,
+          odds-written known.loop-i.output r i known.salsa-even.result known.salsa-x.result (mix_y r B) size
+            known.loop-i-test.is (length-set known.loop-i.output i known.salsa-even.result)
+            (odd (suc (2 * i + 1)) refl) known.loop-i.invariant.3)
+
+pub mix-block_mix-returns {𝓁} : mix-block_mix-returns-goal {𝓁}
+mix-block_mix-returns known =
+    ap bytes_in_all known.end-output
+    ∙ mix-done known.loop-i.output (bytes_in_all known.args.input.now) known.args.r known.loop-i.i
+        (known.loop-i.output-keeps_length ∙ known.requires.output)
+        (omega (known.loop-i-test.is, known.loop-i.invariant.0)) known.loop-i.invariant.2 known.loop-i.invariant.3
+
+-- ---- `params.rt`
+
+pub params-impl-Params-new-returns-then-log_n-ge57-clause-takes {𝓁} :
+    params-impl-Params-new-returns-then-log_n-ge57-clause-takes-goal {𝓁}
+params-impl-Params-new-returns-then-log_n-ge57-clause-takes known accepted =
+    absurd
+      (elim known.after-if-r-eq0-2.branch [
+        | inl way ↦
+          elim way.after-if-r-eq0-3.branch [
+            | inl none ↦ omega (none.if-r-eq0.is, accepted.0)
+            | inr none ↦ omega (none.if-p-eq0.is, accepted.1)
+          ]
+        | inr way ↦ omega (way.if-log_n-ge57.is, few known.args.r known.args.log_n accepted.0 accepted.2)
+      ])
+
+pub params-impl-Params-n-overflow_shl-result {𝓁} : params-impl-Params-n-overflow_shl-result-goal {𝓁}
+params-impl-Params-n-overflow_shl-result known =
+    let accepted = known.invariant_of-self.accepted in
+      omega (few known.fields_of-self.r known.fields_of-self.log_n accepted.0 accepted.2)
+
+-- ---- `romix.rt`
+
+pub romix-integerify-overflow_sub-result {𝓁} : romix-integerify-overflow_sub-result-goal {𝓁}
+romix-integerify-overflow_sub-result known = some_power known.args.log_n known.requires
+
+pub romix-integerify-returns {𝓁} : romix-integerify-returns-goal {𝓁}
+unfolding bytes_in
+romix-integerify-returns known =
+    let s : Rows = record {
+      a = known.fields_of-last.a; b = known.fields_of-last.b; c = known.fields_of-last.c; d = known.fields_of-last.d;
+    } in
+    let x : Words = state_of s in
+    let x0 : known.element-value.value ≡ x.x0 =
+      sym (held _ 0 _ known.element-value.is) ∙ ap (λ it. get_or it 0 0) known.to_array-low.ensures.value in
+    let x1 : known.element-value-2.value ≡ x.x1 =
+      sym (held _ 1 _ known.element-value-2.is) ∙ ap (λ it. get_or it 1 0) known.to_array-high.ensures.value in
+      low_part x.x0 x.x1 known.number.result known.args.log_n
+        (spelled [ x.x2, x.x3, x.x4, x.x5, x.x6, x.x7, x.x8, x.x9, x.x10, x.x11, x.x12, x.x13, x.x14, x.x15 ])
+        (known.ranges-fields_of-last.last-a-lanes 0 omega) (known.ranges-fields_of-last.last-d-lanes 1 omega)
+        known.requires (known.number.is ∙ λ i. x0 i + x1 i * 4294967296)
+      ∙ ap (λ it. of_little_endian (bytes_in it) % 2 ^ known.args.log_n) (sym known.fields_of-last.is)
+
+pub romix-xor_all-loop-i-init {𝓁} : romix-xor_all-loop-i-init-goal {𝓁}
+unfolding bytes_in_all xor
+romix-xor_all-loop-i-init known = (omega, refl)
+
+pub romix-xor_all-loop-i-preserved {𝓁} : romix-xor_all-loop-i-preserved-goal {𝓁}
+romix-xor_all-loop-i-preserved known =
+    let below : known.loop-i.i < length known.args.x.now = omega (known.loop-i-test.is, known.len.ensures.value) in
+      (omega (known.i.is, below),
+        rw known.i.is
+          (block-xored known.args.x.now known.args.y.now known.loop-i.t known.loop-i.i known.element-x.value
+            known.element-y.value known.xor_rows-t.result (at_bound known.loop-i.t known.loop-i.i known.element-t.is)
+            known.element-x.is known.element-y.is (omega below) (omega (below, known.requires.y))
+            known.xor_rows-t.ensures.value known.loop-i.invariant.1))
+
+pub romix-xor_all-returns {𝓁} : romix-xor_all-returns-goal {𝓁}
+romix-xor_all-returns known =
+    let i : ℕ = known.loop-i.i in
+    let all : i ≡ length known.args.x.now =
+      omega (known.loop-i-test.is, known.loop-i.invariant.0, known.len.ensures.value) in
+      ap bytes_in_all
+        (known.end-t
+        ∙ sym (take_of_length-le known.loop-i.t {i = i} (omega (all, known.loop-i.t-keeps_length, known.requires.t))))
+      ∙ known.loop-i.invariant.1
+      ∙ λ k.
+          xor (bytes_in_all (take_of_length-le known.args.x.now {i = i} (omega all) k))
+            (bytes_in_all (take_of_length-le known.args.y.now {i = i} (omega (all, known.requires.y)) k))
+
+pub romix-fill-loop-i-init {𝓁} : romix-fill-loop-i-init-goal {𝓁}
+romix-fill-loop-i-init known =
+    (omega,
+      subst (Filled known.args.r (bytes_in_all known.args.x.old) 0) (sym known.clear.ensures.empties)
+        (filled-none known.args.r (bytes_in_all known.args.x.old)),
+      rom-start known.args.r known.args.x.old)
+
+pub romix-fill-loop-i-preserved {𝓁} : romix-fill-loop-i-preserved-goal {𝓁}
+romix-fill-loop-i-preserved known =
+    let B : List ℕ = bytes_in_all known.args.x.old in
+    let r : ℕ = known.args.r in
+    let i : ℕ = known.loop-i.i in
+    let filled = known.loop-i.invariant.1 in
+    let longer : known.borrow-extend_from_slice.new ≡ known.loop-i.v ++ known.loop-i.x =
+      equal_appends known.extend_from_slice.ensures.value in
+      (omega (known.i.is, known.loop-i-test.is),
+        rw known.i.is
+          (subst (Filled r B (i + 1)) (sym longer)
+            (filled-more r i B known.loop-i.v known.loop-i.x filled
+              (known.loop-i.x-keeps_length ∙ known.requires.x) known.loop-i.invariant.2)),
+        rw known.i.is
+          (rom-next r i B known.split_at.result.1.now known.loop-i.x known.borrow-block_mix.new
+            (known.split_at.ensures.rest ∙ ap (drop (2 * r * i)) (known.deref.ensures.value ∙ longer)
+            ∙ last_row r i known.loop-i.v known.loop-i.x filled.size)
+            known.loop-i.invariant.2 known.block_mix.ensures.value))
+
+pub romix-stir-overflow_shl-n {𝓁} : romix-stir-overflow_shl-n-goal {𝓁}
+romix-stir-overflow_shl-n known =
+    let small : known.args.log_n < 64 =
+      omega (few known.args.r known.args.log_n known.requires.some known.requires.size) in
+      rw known.wide_words.pointer_size small
+
+pub romix-stir-loop-i-init {𝓁} : romix-stir-loop-i-init-goal {𝓁}
+romix-stir-loop-i-init known =
+    (omega, λ B _ is. stir-start known.args.r (2 ^ known.args.log_n) B known.args.x.old is)
+
+pub romix-stir-integerify-j-requires {𝓁} : romix-stir-integerify-j-requires-goal {𝓁}
+romix-stir-integerify-j-requires known =
+    few known.args.r known.args.log_n known.requires.some known.requires.size
+
+pub romix-stir-loop-i-preserved {𝓁} : romix-stir-loop-i-preserved-goal {𝓁}
+romix-stir-loop-i-preserved known =
+    let r : ℕ = known.args.r in
+    let k : ℕ = known.args.log_n in
+    let small : k < 57 = few r k known.requires.some known.requires.size in
+    let N : known.n.result ≡ 2 ^ k =
+      known.n.is ∙ ap (λ space. 1 * 2 ^ k % space) known.wide_words.address_space ∙ power k small in
+      (omega (known.i.is, known.loop-i-test.is, N),
+        λ B filled start.
+          rw known.i.is
+            (stir-next r (2 ^ k) known.loop-i.i known.integerify-j.result B known.args.v.now known.loop-i.x
+              known.borrow-xor_all.new known.borrow-block_mix.new known.split_at-2.result.0.now known.element-x.value
+              (one-le-pow k 2 omega) filled known.element-x.is known.integerify-j.ensures.value
+              (known.split_at-2.ensures.front ∙ ap (take (2 * r)) known.split_at.ensures.rest)
+              known.xor_all.ensures.value known.block_mix.ensures.value (known.loop-i.invariant.1 B filled start)))
+
+pub romix-ro_mix-overflow_shl-log_n {𝓁} : romix-ro_mix-overflow_shl-log_n-goal {𝓁}
+romix-ro_mix-overflow_shl-log_n known =
+    let small : known.args.log_n < 64 =
+      omega (few known.args.r known.args.log_n known.requires.some known.requires.size) in
+      rw known.wide_words.pointer_size small
+
+-- ---- `lib.rt`
+
+pub scrypt-overflow_shl-v {𝓁} : scrypt-overflow_shl-v-goal {𝓁}
+scrypt-overflow_shl-v known =
+    let accepted = known.invariant_of-params.accepted in
+    let small : known.fields_of-params.log_n < 64 =
+      omega (few known.fields_of-params.r known.fields_of-params.log_n accepted.0 accepted.2) in
+      rw known.wide_words.pointer_size small
+
+pub scrypt-loop-i-init {𝓁} : scrypt-loop-i-init-goal {𝓁}
+scrypt-loop-i-init known =
+    let r : ℕ = known.r.result in
+    let p : ℕ = known.p.result in
+    let accepted = known.invariant_of-params.accepted in
+    let size : length known.deref_mut.result.old ≡ 128 * r * p =
+      ap length known.deref_mut.ensures.before ∙ known.vec!from_zero-b.ensures.len in
+    let few_blocks : r * p < 2 ^ 30 = rw (known.r.is, known.p.is) accepted.3 in
+    let other : 128 * r * p ≡ p * 128 * r = grind_qf in
+    let grouped : 128 * r * p ≡ 128 * (r * p) = grind_qf in
+    let short : 128 * r * p ≤ longest = omega (few_blocks, grouped) in
+    let is_b : known.borrow-deref_mut.new ≡ pbkdf2 known.args.password.now known.args.salt.now 1 (p * 128 * r) =
+      sym known.deref_mut.ensures.after
+      ∙ known.pbkdf2_hmac.ensures.rfc (omega (size, short))
+      ∙ ap (pbkdf2 known.args.password.now known.args.salt.now 1) (size ∙ other) in
+    let long : length known.borrow-deref_mut.new ≡ 128 * r * p =
+      ap length (sym known.deref_mut.ensures.after) ∙ known.deref_mut.range-last_length ∙ size in
+      (omega, ap length (sym is_b) ∙ long, long, known.vec!from_elem-x.ensures.len, known.vec!from_elem-t.ensures.len,
+        is_b ∙ parts-none _ r _)
+
+pub scrypt-loop-i-preserved {𝓁} : scrypt-loop-i-preserved-goal {𝓁}
+scrypt-loop-i-preserved known =
+    let r : ℕ = known.r.result in
+    let p : ℕ = known.p.result in
+    let i : ℕ = known.loop-i.i in
+    let N : ℕ = 2 ^ known.args.params.now.log_n in
+    let B : List ℕ = pbkdf2 known.args.password.now known.args.salt.now 1 (p * 128 * r) in
+    let kept = known.loop-i.invariant in
+    let front : known.split_at_mut.result.0.old ≡ take (128 * r * i) known.loop-i.b =
+      known.split_at_mut.ensures.front ∙ ap (take (128 * r * i)) known.deref_mut-2.ensures.before in
+    let behind : known.split_at_mut.result.1.old ≡ drop (128 * r * i) known.loop-i.b =
+      known.split_at_mut.ensures.rest ∙ ap (drop (128 * r * i)) known.deref_mut-2.ensures.before in
+    let now : known.split_at_mut-part.result.0.old ≡ take (128 * r) (drop (128 * r * i) known.loop-i.b) =
+      known.split_at_mut-part.ensures.front ∙ ap (take (128 * r)) behind in
+    let rest : known.split_at_mut-part.result.1.old ≡ drop (128 * r) (drop (128 * r * i) known.loop-i.b) =
+      known.split_at_mut-part.ensures.rest ∙ ap (drop (128 * r)) behind in
+    let whole : known.borrow-deref_mut-2.new
+        ≡ take (128 * r * i) known.loop-i.b
+          ++ (known.borrow-ro_mix-2.new ++ known.split_at_mut-part.result.1.old) =
+      sym known.deref_mut-2.ensures.after ∙ known.split_at_mut.ensures.writes_back
+      ∙ (λ k. (known.end-value-field-0 ∙ front) k ++ known.end-value-field-1 k)
+      ∙ ap (λ it. take (128 * r * i) known.loop-i.b ++ it)
+          (known.split_at_mut-part.ensures.writes_back ∙ λ k. known.end-part k ++ known.end-value-field-1-2 k) in
+    let same : length known.borrow-deref_mut-2.new ≡ length known.loop-i.b =
+      ap length (sym known.deref_mut-2.ensures.after) ∙ known.deref_mut-2.range-last_length
+      ∙ ap length known.deref_mut-2.ensures.before in
+      (omega (known.i.is, known.loop-i-test.is), kept.1, same ∙ kept.2,
+        ap length (sym known.deref_mut-3.ensures.after) ∙ known.ro_mix.ensures.x,
+        ap length (sym known.deref_mut-4.ensures.after) ∙ known.ro_mix.ensures.t,
+        rw known.i.is
+          (parts-more (λ k. ro_mix r (lane r B k) N) r p i B known.loop-i.b known.borrow-deref_mut-2.new
+            known.split_at_mut-part.result.0.old known.split_at_mut-part.result.1.old known.borrow-ro_mix-2.new
+            known.loop-i-test.is kept.1 kept.2 kept.5 now rest
+            (λ is.
+              known.ro_mix.ensures.value
+              ∙ λ k. ro_mix r (is k) (2 ^ (sym known.fields_of-params.is k).log_n))
+            whole))
+
+pub scrypt-returns-clause-derived {𝓁} : scrypt-returns-clause-derived-goal {𝓁}
+scrypt-returns-clause-derived known accepted =
+    let r : ℕ = known.r.result in
+    let p : ℕ = known.p.result in
+    let P : List ℕ = known.args.password.now in
+    let len : ℕ = length known.args.output.old in
+    let N : ℕ = 2 ^ known.args.params.now.log_n in
+    let B : List ℕ = pbkdf2 P known.args.salt.now 1 (p * 128 * r) in
+    let kept = known.loop-i.invariant in
+    let all : known.loop-i.b ≡ joined (λ k. ro_mix r (lane r B k) N) p =
+      parts-all (λ k. ro_mix r (lane r B k) N) r p known.loop-i.i B known.loop-i.b
+        (omega (known.loop-i-test.is, kept.0)) kept.1 kept.5 in
+      (refl,
+        known.end-output
+        ∙ known.pbkdf2_hmac-2.ensures.rfc (omega accepted.1)
+        ∙ ap (λ b. pbkdf2 P b 1 len) (known.deref.ensures.value ∙ all)
+        ∙ scrypt_is P known.args.salt.now N r p len
+        ∙ λ k.
+            specs.scrypt P known.args.salt.now N ((known.r.is ∙ ap (λ s. s.r) (sym known.fields_of-params.is)) k)
+              ((known.p.is ∙ ap (λ s. s.p) (sym known.fields_of-params.is)) k) len)

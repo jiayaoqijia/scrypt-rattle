@@ -1,0 +1,12 @@
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `Rfc` is RFC 7914. `Limits` says which parameters and lengths the functions take. `Internal` is for the contracts
+-- of the steps inside this crate.
+
+pub mod Internal
+pub mod Limits
+pub mod Rfc
+pub from Internal use *
+pub from Limits use *
+pub from Rfc use *

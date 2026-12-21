@@ -1,0 +1,15 @@
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.example.crate.needs use key-returns-goal
+from native.List use replicate
+
+pub ruleset default_tactic = (auto)
+
+pub key-returns {𝓁} : key-returns-goal {𝓁}
+unfolding replicate
+key-returns known = (known.scrypt.ensures.derived (omega, omega)).1

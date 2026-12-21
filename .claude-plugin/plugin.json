@@ -1,0 +1,12 @@
+{
+  "name": "scrypt-rattle",
+  "version": "0.1.0",
+  "description": "Use scrypt-rattle, proved scrypt and PBKDF2 with HMAC-SHA-256 for Rattle: the exact key of RFC 7914 and RFC 8018, and which parameters are refused.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/scrypt-rattle",
+  "repository": "https://github.com/jiayaoqijia/scrypt-rattle"
+}

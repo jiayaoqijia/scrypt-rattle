@@ -1,0 +1,62 @@
+// Copyright 2026 The scrypt-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The key derivation function scrypt, proved to compute what RFC 7914 defines.
+//!
+//! The names and the arguments are those of the Rust crate `scrypt`, version 0.12.0. `specs/Rfc.antt` is the RFC, in
+//! AnTT. Nothing here panics, and everything ends. But it takes 128 * r * (N + p) bytes of memory and a little more,
+//! and the program aborts if it doesn't get them.
+//!
+//! Nothing is proved about timing, and no password, key or block is erased from memory.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod bytes;
+pub mod errors;
+mod mix;
+mod params;
+mod romix;
+mod salsa;
+
+pub use params::Params;
+
+use errors::InvalidOutputLen;
+use pbkdf2::pbkdf2_hmac;
+use romix::ro_mix;
+use salsa::Rows;
+
+/// Fills `output` with the key that scrypt derives from a password and a salt.
+///
+/// It refuses a key of 0 bytes, or of more than (2^32 - 1) * 32, and then leaves `output` as it was.
+pub fn scrypt(password: &[u8], salt: &[u8], params: &Params, output: &mut [u8]) -> Result<(), InvalidOutputLen>
+    ensures derived {
+        specs.LengthAccepted (length output.old) →
+          (result ≡ Ok tt)
+          × (output.new
+            ≡ specs.scrypt password.now salt.now (2 ^ params.now.log_n) params.now.r params.now.p (length output.old))
+    }
+    ensures refused {
+        ¬ specs.LengthAccepted (length output.old) →
+          (result ≡ Err (record {})) × (output.new ≡ output.old)
+    }
+{
+    if output.len() == 0 || output.len() > 137438953440 {
+        return Err(InvalidOutputLen);
+    }
+    let r = params.r as usize;
+    let p = params.p as usize;
+    let mut b = vec![0; 128 * r * p];
+    pbkdf2_hmac(password, salt, 1, &mut b);
+    let mut v = Vec::with_capacity(2 * r * (1 << params.log_n));
+    let mut x = vec![Rows::zero(); 2 * r];
+    let mut t = vec![Rows::zero(); 2 * r];
+    let mut i = 0;
+    while i < p {
+        let part = b.split_at_mut(128 * r * i).1.split_at_mut(128 * r).0;
+        ro_mix(part, &mut v, &mut x, &mut t, r, params.log_n);
+        i += 1;
+    }
+    pbkdf2_hmac(password, &b, 1, output);
+    Ok(())
+}

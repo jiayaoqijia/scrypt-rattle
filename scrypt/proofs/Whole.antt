@@ -1,0 +1,56 @@
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- scrypt: one part of the string B after the other.
+
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.pbkdf2.specs.Rfc use pbkdf2
+from Rattle.scrypt.crate.proofs.Mixing use joined-next, joined-none
+from Rattle.scrypt.specs.Rfc use joined, lane, ro_mix, scrypt
+from native.List use
+    drop, drop-append, drop-drop, drop_left, drop_of_length-le, length, length-append, length-drop, take, take_left
+from native.Nat use mul-le-mul_left
+from std.List use List, [], append-nil, append_assoc, ◌++◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub parts-none : (part : ℕ → List ℕ) (r : ℕ) (B : List ℕ) → B ≡ joined part 0 ++ drop (128 * r * 0) B
+parts-none part r B =
+    let none : 128 * r * 0 ≡ 0 = omega in (λ i. sym (joined-none part) i ++ drop (sym none i) B)
+
+-- The parts before `i` are done, and the part `i` is replaced by `new`, which has the same length.
+pub parts-more : (part : ℕ → List ℕ) (r p i : ℕ) (B b b2 now rest new : List ℕ) → i < p → length B ≡ 128 * r * p →
+    length b ≡ 128 * r * p → b ≡ joined part i ++ drop (128 * r * i) B →
+    now ≡ take (128 * r) (drop (128 * r * i) b) → rest ≡ drop (128 * r) (drop (128 * r * i) b) →
+    (now ≡ lane r B i → new ≡ part i) → b2 ≡ take (128 * r * i) b ++ (new ++ rest) →
+    b2 ≡ joined part (i + 1) ++ drop (128 * r * (i + 1)) B
+unfolding lane
+parts-more part r p i B b b2 now rest new below size_B size_b is_b is_now is_rest is_new is_b2 =
+    let done : List ℕ = joined part i in
+    let left : List ℕ = drop (128 * r * i) B in
+    let fits : 128 * r * i ≤ 128 * r * p = mul-le-mul_left (128 * r) (omega below) in
+    let size : length done ≡ 128 * r * i =
+      omega (ap length is_b ∙ length-append done left, length-drop (128 * r * i) B, size_B, size_b, fits) in
+    let front : take (128 * r * i) b ≡ done =
+      (λ k. take (sym size k) (is_b k)) ∙ take_left done left in
+    let behind : drop (128 * r * i) b ≡ left =
+      (λ k. drop (sym size k) (is_b k)) ∙ drop_left done left in
+    let place : 128 * r * i + 128 * r ≡ 128 * r * (i + 1) = grind_qf in
+      is_b2
+      ∙ (λ k. front k ++ (is_new (is_now ∙ ap (take (128 * r)) behind) k ++ is_rest k))
+      ∙ ap (λ it. done ++ (part i ++ it))
+          (ap (drop (128 * r)) behind ∙ drop-drop (128 * r) (128 * r * i) B ∙ ap (λ n. drop n B) place)
+      ∙ sym (append_assoc done (part i) (drop (128 * r * (i + 1)) B))
+      ∙ ap (λ it. it ++ drop (128 * r * (i + 1)) B) (sym (joined-next part i))
+
+pub parts-all : (part : ℕ → List ℕ) (r p i : ℕ) (B b : List ℕ) → i ≡ p → length B ≡ 128 * r * p →
+    b ≡ joined part i ++ drop (128 * r * i) B → b ≡ joined part p
+parts-all part r p i B b all size is_b =
+    is_b
+    ∙ (λ k. joined part (all k) ++ drop (128 * r * all k) B)
+    ∙ ap (λ it. joined part p ++ it) (drop_of_length-le B {i = 128 * r * p} (omega size))
+    ∙ append-nil (joined part p)
+
+pub scrypt_is : (P S : List ℕ) (N r p dkLen : ℕ) →
+    pbkdf2 P (joined (λ k. ro_mix r (lane r (pbkdf2 P S 1 (p * 128 * r)) k) N) p) 1 dkLen ≡ scrypt P S N r p dkLen
+unfolding scrypt
+scrypt_is P S N r p dkLen = refl

@@ -1,0 +1,74 @@
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Words and their bytes.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.pbkdf2.specs.Rfc use xor
+from Rattle.scrypt.specs.Rfc use spelled, word
+from native.Bits use bit_xor-div-two-pow, bit_xor-mod-two-pow
+from native.List use drop, drop-drop, get_elem?, get_or, length, take
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub word_spelled : (words : List ℕ) (i : ℕ)
+    → i < length words
+    → get_or words i 0 < 2 ^ 32
+    → word i (spelled words) ≡ get_or words i 0
+unfolding word
+word_spelled [] i below small = absurd omega
+word_spelled (x ∷ words) zero below small = omega
+word_spelled (x ∷ words) (suc i) below small =
+    let place : 4 * suc i ≡ 4 + 4 * i = omega in
+    ap (λ n. of_little_endian (take 4 (drop n (little_endian 4 x ++ spelled words)))) place
+    ∙ ap (λ it. of_little_endian (take 4 it)) (sym (drop-drop (4 * i) 4 (little_endian 4 x ++ spelled words)))
+    ∙ word_spelled words i omega small
+
+pub spelled-append : (xs ys : List ℕ) → spelled (xs ++ ys) ≡ spelled xs ++ spelled ys
+spelled-append [] ys = refl
+spelled-append (x ∷ xs) ys =
+    ap (λ it. little_endian 4 x ++ it) (spelled-append xs ys)
+    ∙ sym (append_assoc (little_endian 4 x) (spelled xs) (spelled ys))
+
+-- The exclusive or of words is that of their bytes.
+bytes_xor : (count x y : ℕ)
+    → little_endian count (bit_xor x y) ≡ xor (little_endian count x) (little_endian count y)
+unfolding xor
+bytes_xor zero x y = refl
+bytes_xor (suc count) x y =
+    (λ i. bit_xor-mod-two-pow 8 x y i ∷ little_endian count (bit_xor-div-two-pow 8 x y i))
+    ∙ ap (λ rest. bit_xor (x % 256) (y % 256) ∷ rest) (bytes_xor count (x / 256) (y / 256))
+
+pub xor-append : (a b c d : List ℕ) → length a ≡ length b → xor (a ++ c) (b ++ d) ≡ xor a b ++ xor c d
+unfolding xor
+xor-append [] [] c d same = refl
+xor-append [] (y ∷ b) c d same = absurd omega
+xor-append (x ∷ a) [] c d same = absurd omega
+xor-append (x ∷ a) (y ∷ b) c d same = ap (λ rest. bit_xor x y ∷ rest) (xor-append a b c d omega)
+
+pub spelled-xor : (xs ys : List ℕ) → length xs ≡ length ys → spelled (xor xs ys) ≡ xor (spelled xs) (spelled ys)
+unfolding xor
+spelled-xor [] [] same = refl
+spelled-xor [] (y ∷ ys) same = absurd omega
+spelled-xor (x ∷ xs) [] same = absurd omega
+spelled-xor (x ∷ xs) (y ∷ ys) same =
+    (λ i. bytes_xor 4 x y i ++ spelled-xor xs ys omega i)
+    ∙ sym (xor-append (little_endian 4 x) (little_endian 4 y) (spelled xs) (spelled ys) refl)
+
+-- A list, element by element
+abbrev pub table : (at : ℕ → ℕ) (count : ℕ) → List ℕ
+table at zero = []
+table at (suc n) = at 0 ∷ table (λ k. at (suc k)) n
+
+pub as_table : (xs : List ℕ) (n : ℕ) → length xs ≡ n → xs ≡ table (λ k. get_or xs k 0) n
+as_table [] zero same = refl
+as_table [] (suc n) same = absurd omega
+as_table (x ∷ xs) zero same = absurd omega
+as_table (x ∷ xs) (suc n) same = ap (λ rest. x ∷ rest) (as_table xs n omega)
+
+pub held : (xs : List ℕ) (i x : ℕ) → get_elem? xs i ≡ some x → get_or xs i 0 ≡ x
+held [] i x is = absurd cc
+held (y ∷ xs) zero x is = cc
+held (y ∷ xs) (suc i) x is = held xs i x is

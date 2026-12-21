@@ -1,0 +1,61 @@
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- PBKDF2, as section 5.2 of RFC 8018 defines it, with HMAC-SHA-256 as the pseudorandom function.
+--
+-- A password, a salt and a key are lists of bytes. This file, FIPS 198-1 for HMAC and FIPS 180-4 for SHA-256 are all
+-- that a reader has to compare with the contracts of `pbkdf2_hmac`. Nothing here was written from the code.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.hmac_sha2.specs.Fips use hmac
+from Rattle.sha256.specs.Fips use sha256
+from native.List use take
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- hLen: how many bytes the pseudorandom function gives
+abbrev pub h_len : ℕ
+h_len = 32
+
+-- PRF (P, text). Appendix B.1.1: the password is the key of the HMAC. SHA-256 has blocks of 64 bytes.
+abbrev pub prf : (P text : List ℕ) → List ℕ
+prf P text = hmac sha256 64 P text
+
+-- INT (i): the four bytes of the number i, the most significant first
+abbrev pub int : ℕ → List ℕ
+int i = big_endian 4 i
+
+-- The exclusive or of two strings, byte by byte
+unfoldable pub xor : (xs ys : List ℕ) → List ℕ
+xor (x ∷ xs) (y ∷ ys) = bit_xor x y ∷ xor xs ys
+xor _ _ = []
+
+-- Step 3, for block i: U_1 = PRF (P, S || INT (i)), and U_j = PRF (P, U_(j - 1)). Here `u P S i 0` is the text
+-- that U_1 is made from.
+unfoldable pub u : (P S : List ℕ) (i j : ℕ) → List ℕ
+u P S i zero = S ++ int i
+u P S i (suc j) = prf P (u P S i j)
+
+-- F (P, S, c, i) = U_1 xor U_2 xor ... xor U_c. The RFC has no count of 0. The first line is what the Rust crate
+-- gives then, which is the same as for a count of 1.
+unfoldable pub f : (P S : List ℕ) (c i : ℕ) → List ℕ
+f P S zero i = u P S i 1
+f P S (suc zero) i = u P S i 1
+f P S (suc (suc c)) i = xor (f P S (suc c) i) (u P S i (suc (suc c)))
+
+-- T_1 || T_2 || ... || T_l, where T_i = F (P, S, c, i)
+unfoldable pub blocks : (P S : List ℕ) (c l : ℕ) → List ℕ
+blocks P S c zero = []
+blocks P S c (suc l) = blocks P S c l ++ f P S c (suc l)
+
+-- Step 2: l = CEIL (dkLen / hLen)
+abbrev pub block_count : (dkLen : ℕ) → ℕ
+block_count dkLen = (dkLen + 31) / 32
+
+-- Step 1: the RFC stops with "derived key too long" if dkLen is above this
+abbrev pub longest : ℕ
+longest = 4294967295 * 32
+
+-- Step 4: the derived key DK is the first dkLen bytes
+unfoldable pub pbkdf2 : (P S : List ℕ) (c dkLen : ℕ) → List ℕ
+pbkdf2 P S c dkLen = take dkLen (blocks P S c (block_count dkLen))

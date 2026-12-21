@@ -1,0 +1,100 @@
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.pbkdf2.specs use paste, pbkdf2, xor
+from Rattle.scrypt.crate.given use
+    bytes-put_words-given, bytes-read_all-given, bytes-words_at-given, bytes-write_all-given, mix-block_mix-given,
+    romix-fill-given, romix-stir-given, romix-xor_all-given, scrypt-given
+from Rattle.scrypt.specs.Internal use Filled, bytes_in, bytes_in_all, bytes_of_block
+from Rattle.scrypt.specs.Rfc use joined, lane, mix_x, mix_y, ro_mix, rom_v, rom_x, spelled
+from native.List use drop, length, take
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub bytes-words_at {𝓁} : bytes-words_at-given {𝓁, _}
+bytes-words_at = record {
+  loop-k = λ now. (now.k ≤ 16) × (spelled (take now.k now.words) ≡ take (4 * now.k) (drop now.at now.b.now));
+  loop-k-measure = λ now. 16 - now.k;
+}
+
+abbrev pub bytes-put_words {𝓁} : bytes-put_words-given {𝓁, _}
+bytes-put_words = record {
+  loop-k = λ now.
+    (now.k ≤ 16) × (now.b.old ≡ paste now.at now.args.b.old (spelled (take now.k now.words.now)));
+  loop-k-measure = λ now. 16 - now.k;
+}
+
+abbrev pub bytes-read_all {𝓁} : bytes-read_all-given {𝓁, _}
+bytes-read_all = record {
+  loop-i = λ now.
+    (now.i ≤ length now.x.old) × (bytes_in_all (take now.i now.x.old) ≡ take (64 * now.i) now.b.now);
+  loop-i-measure = λ now. length now.x - now.i;
+}
+
+abbrev pub bytes-write_all {𝓁} : bytes-write_all-given {𝓁, _}
+bytes-write_all = record {
+  loop-i = λ now.
+    (now.i ≤ length now.x.now)
+    × (now.b.old ≡ bytes_in_all (take now.i now.x.now) ++ drop (64 * now.i) now.args.b.old);
+  loop-i-measure = λ now. length now.x - now.i;
+}
+
+abbrev pub mix-block_mix {𝓁} : mix-block_mix-given {𝓁, _}
+mix-block_mix = record {
+  loop-i = λ now.
+    (now.i ≤ now.r)
+    × (bytes_in now.x ≡ mix_x now.r (bytes_in_all now.input.now) (2 * now.i))
+    × ((k : ℕ) → k < now.i → bytes_of_block now.output.old k ≡ mix_y now.r (bytes_in_all now.input.now) (2 * k))
+    × ((k : ℕ)
+      → k < now.i
+      → bytes_of_block now.output.old (now.r + k) ≡ mix_y now.r (bytes_in_all now.input.now) (2 * k + 1));
+  loop-i-measure = λ now. now.r - now.i;
+}
+
+abbrev pub romix-xor_all {𝓁} : romix-xor_all-given {𝓁, _}
+romix-xor_all = record {
+  loop-i = λ now.
+    (now.i ≤ length now.x.now)
+    × (bytes_in_all (take now.i now.t.old)
+      ≡ xor (bytes_in_all (take now.i now.x.now)) (bytes_in_all (take now.i now.y.now)));
+  loop-i-measure = λ now. length now.x - now.i;
+}
+
+abbrev pub romix-fill {𝓁} : romix-fill-given {𝓁, _}
+romix-fill = record {
+  loop-i = λ now.
+    (now.i ≤ now.n) × Filled now.r (bytes_in_all now.args.x.old) now.i now.v.old
+    × (bytes_in_all now.x.old ≡ rom_v now.r (bytes_in_all now.args.x.old) now.i);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub romix-stir {𝓁} : romix-stir-given {𝓁, _}
+romix-stir = record {
+  loop-i = λ now.
+    (now.i ≤ 2 ^ now.log_n)
+    × ((B : List ℕ)
+      → Filled now.r B (2 ^ now.log_n) now.v.now
+      → bytes_in_all now.args.x.old ≡ rom_v now.r B (2 ^ now.log_n)
+      → bytes_in_all now.x.old ≡ rom_x now.r B (2 ^ now.log_n) now.i);
+  loop-i-measure = λ now. 2 ^ now.log_n - now.i;
+}
+
+abbrev Start : (P S : List ℕ) (r p : ℕ) → List ℕ
+Start P S r p = pbkdf2 P S 1 (p * 128 * r)
+
+abbrev pub scrypt {𝓁} : scrypt-given {𝓁, _}
+scrypt = record {
+  loop-i = λ now.
+    let B : List ℕ = Start now.password.now now.salt.now now.r now.p in
+    (now.i ≤ now.p) × (length B ≡ 128 * now.r * now.p) × (length now.b ≡ 128 * now.r * now.p)
+    × (length now.x ≡ 2 * now.r) × (length now.t ≡ 2 * now.r)
+    × (now.b ≡ joined (λ k. ro_mix now.r (lane now.r B k) (2 ^ now.params.now.log_n)) now.i
+      ++ drop (128 * now.r * now.i) B);
+  loop-i-measure = λ now. now.p - now.i;
+}

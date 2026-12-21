@@ -1,0 +1,116 @@
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- scryptBlockMix, block by block.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
+from Rattle.pbkdf2.specs.Rfc use xor
+from Rattle.scrypt.crate.proofs.Bytes use all-next, all-none, block_is, or_held
+from Rattle.scrypt.specs.Internal use Rows, bytes_in, bytes_in_all, bytes_of_block
+from Rattle.scrypt.specs.Rfc use block_mix, joined, mix_x, mix_y, salsa
+from native.List use get_elem?, get_or-set-ne, get_or-set_same, length, set, take, take_of_length-le
+from std.List use List, [], append-nil, append_assoc, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Strings that are put together
+
+pub joined-none : (part : ℕ → List ℕ) → joined part 0 ≡ []
+unfolding joined
+joined-none part = refl
+
+pub joined-next : (part : ℕ → List ℕ) (n : ℕ) → joined part (n + 1) ≡ joined part n ++ part n
+unfolding joined
+joined-next part n = let at : n + 1 ≡ suc n = omega in rw at refl
+
+joined-same : (f g : ℕ → List ℕ) (n : ℕ) → ((k : ℕ) → k < n → f k ≡ g k) → joined f n ≡ joined g n
+unfolding joined
+joined-same f g zero same = refl
+joined-same f g (suc n) same = λ i. joined-same f g n (λ k below. same k (omega below)) i ++ same n omega i
+
+joined-add : (f : ℕ → List ℕ) (m n : ℕ) → joined f (m + n) ≡ joined f m ++ joined (λ k. f (m + k)) n
+unfolding joined
+joined-add f m zero = let at : m + 0 ≡ m = omega in ap (joined f) at ∙ sym (append-nil (joined f m))
+joined-add f m (suc n) =
+    let at : m + suc n ≡ suc (m + n) = omega in
+      ap (joined f) at
+      ∙ ap (λ it. it ++ f (m + n)) (joined-add f m n)
+      ∙ append_assoc (joined f m) (joined (λ k. f (m + k)) n) (f (m + n))
+
+all_joined : (xs : List Rows) (n : ℕ) → n ≤ length xs → bytes_in_all (take n xs) ≡ joined (bytes_of_block xs) n
+unfolding joined
+all_joined xs zero fits = all-none xs
+all_joined xs (suc n) fits =
+    let (x, is) = has_some xs n omega in
+    let at : suc n ≡ n + 1 = omega in
+      ap (λ m. bytes_in_all (take m xs)) at
+      ∙ all-next xs n x is
+      ∙ λ i. all_joined xs n omega i ++ bytes_in (sym (or_held xs n (record { a = []; b = []; c = []; d = [] }) is) i)
+
+-- ---- The turns
+
+pub mix-start : (xs : List Rows) (r : ℕ) (x : Rows) → get_elem? xs (2 * r - 1) ≡ some x →
+    bytes_in x ≡ mix_x r (bytes_in_all xs) (2 * 0)
+unfolding mix_x
+mix-start xs r x is = sym (block_is xs (2 * r - 1) x is)
+
+pub mix-turn : (xs : List Rows) (r n m : ℕ) (x y z out : Rows) → m ≡ suc n → bytes_in x ≡ mix_x r (bytes_in_all xs) n →
+    get_elem? xs n ≡ some y → bytes_in z ≡ xor (bytes_in x) (bytes_in y) → bytes_in out ≡ salsa (bytes_in z) →
+    bytes_in out ≡ mix_x r (bytes_in_all xs) m
+unfolding mix_x
+mix-turn xs r n m x y z out next is_x is_y is_z is_out =
+    is_out
+    ∙ ap salsa (is_z ∙ λ i. xor (is_x i) (sym (block_is xs n y is_y) i))
+    ∙ ap (mix_x r (bytes_in_all xs)) (sym next)
+
+here : (out : List Rows) (i : ℕ) (x : Rows) → i < length out → bytes_of_block (set out i x) i ≡ bytes_in x
+here out i x below = ap bytes_in (get_or-set_same out i x _ below)
+
+there : (out : List Rows) (i k : ℕ) (x : Rows) → i ≢ k → bytes_of_block (set out i x) k ≡ bytes_of_block out k
+there out i k x other = ap bytes_in (get_or-set-ne out i k x _ other)
+
+-- Both writes of a turn, as the first half of the blocks sees them, and as the second does
+
+pub evens-written : (out : List Rows) (r i : ℕ) (even odd : Rows) (Y : ℕ → List ℕ) → length out ≡ 2 * r → i < r →
+    bytes_in even ≡ Y (2 * i) → ((k : ℕ) → k < i → bytes_of_block out k ≡ Y (2 * k)) → (k : ℕ) → k < i + 1 →
+    bytes_of_block (set (set out i even) (r + i) odd) k ≡ Y (2 * k)
+evens-written out r i even odd Y size below is_even so_far k inside =
+    let cases : (k < i) ⊎ (i ≡ k) = omega in
+      there (set out i even) (r + i) k odd omega
+      ∙ elim cases [
+          | inl before ↦ there out i k even omega ∙ so_far k before
+          | inr now ↦
+            ap (bytes_of_block (set out i even)) (sym now) ∙ here out i even omega ∙ is_even ∙ ap (λ n. Y (2 * n)) now
+        ]
+
+pub odds-written : (out : List Rows) (r i : ℕ) (even odd : Rows) (Y : ℕ → List ℕ) → length out ≡ 2 * r → i < r →
+    length (set out i even) ≡ length out → bytes_in odd ≡ Y (2 * i + 1) →
+    ((k : ℕ) → k < i → bytes_of_block out (r + k) ≡ Y (2 * k + 1)) → (k : ℕ) → k < i + 1 →
+    bytes_of_block (set (set out i even) (r + i) odd) (r + k) ≡ Y (2 * k + 1)
+odds-written out r i even odd Y size below keeps is_odd so_far k inside =
+    let cases : (k < i) ⊎ (i ≡ k) = omega in
+      elim cases [
+        | inl before ↦
+          there (set out i even) (r + i) (r + k) odd omega ∙ there out i (r + k) even omega ∙ so_far k before
+        | inr now ↦
+          ap (λ n. bytes_of_block (set (set out i even) (r + i) odd) (r + n)) (sym now)
+          ∙ here (set out i even) (r + i) odd (omega (keeps, size, below)) ∙ is_odd ∙ ap (λ n. Y (2 * n + 1)) now
+      ]
+
+pub mix-done : (out : List Rows) (B : List ℕ) (r i : ℕ) → length out ≡ 2 * r → i ≡ r →
+    ((k : ℕ) → k < i → bytes_of_block out k ≡ mix_y r B (2 * k)) →
+    ((k : ℕ) → k < i → bytes_of_block out (r + k) ≡ mix_y r B (2 * k + 1)) →
+    bytes_in_all out ≡ block_mix r B
+unfolding block_mix
+mix-done out B r i size all evens odds =
+    let twice : length out ≡ r + r = omega size in
+      ap bytes_in_all (sym (take_of_length-le out {i = length out} omega))
+      ∙ all_joined out (length out) omega
+      ∙ ap (joined (bytes_of_block out)) twice
+      ∙ joined-add (bytes_of_block out) r r
+      ∙ λ j.
+          joined-same (bytes_of_block out) (λ k. mix_y r B (2 * k)) r (λ k below. evens k (omega (below, all))) j
+          ++ joined-same (λ k. bytes_of_block out (r + k)) (λ k. mix_y r B (2 * k + 1)) r
+            (λ k below. odds k (omega (below, all))) j

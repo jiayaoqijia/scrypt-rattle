@@ -1,0 +1,145 @@
+-- Copyright 2026 The scrypt-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- scryptROMix: the big vector, and the choice of a string in it.
+
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.pbkdf2.specs.Rfc use xor
+from Rattle.scrypt.crate.proofs.Bytes use block_is
+from Rattle.scrypt.specs.Internal use Filled, Rows, bytes_in, bytes_in_all, row
+from Rattle.scrypt.specs.Rfc use block_mix, integerify, rom_v, rom_x
+from native.Bits use bit_and-two-pow-sub-one
+from native.List use
+    drop, drop-append_of_le, drop_left, get_elem?, length, length-append, length-drop, take, take-append_of_le,
+    take_of_length-le
+from native.Nat use add-mul-mod_self_left, mod-eq_of_lt, mod-lt, mul-le-mul_left, mul_assoc, one-le-pow, pow-add,
+    pow-le-pow_right
+from std.List use List, [], ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Sizes
+
+-- N isn't above 2 ^ 56, or the big vector would be too big.
+pub few : (r k : ℕ) → 1 ≤ r → 128 * r * 2 ^ k < 2 ^ 64 → k < 57
+few r k some_r fits =
+    let cases : (k < 57) ⊎ (57 ≤ k) = omega in
+      elim cases [
+        | inl below ↦ below
+        | inr above ↦
+          let large : 2 ^ 57 ≤ 2 ^ k = pow-le-pow_right {n = 2} omega {i = 57} {j = k} above in
+          let grows : 128 * 2 ^ k ≤ 128 * r * 2 ^ k = grind_qf (mul-le-mul_left (128 * 2 ^ k) some_r) in
+            absurd (omega (large, grows, fits))
+      ]
+
+pub power : (k : ℕ) → k < 57 → 1 * 2 ^ k % 2 ^ 64 ≡ 2 ^ k
+power k below =
+    let small : 2 ^ k ≤ 2 ^ 56 = pow-le-pow_right {n = 2} omega {i = k} {j = 56} omega in
+    let once : 1 * 2 ^ k ≡ 2 ^ k = omega in
+      ap (λ n. n % 2 ^ 64) once ∙ mod-eq_of_lt (omega small)
+
+pub some_power : (k : ℕ) → k < 57 → 1 ≤ 1 * 2 ^ k % 2 ^ 64
+some_power k below = rw (power k below) (one-le-pow k 2 omega)
+
+next_row : (r j i : ℕ) → j < i → 2 * r * j + 2 * r ≤ 2 * r * i
+next_row r j i below =
+    let whole : 2 * r * (j + 1) ≤ 2 * r * i = mul-le-mul_left (2 * r) (omega below) in
+    let split : 2 * r * (j + 1) ≡ 2 * r * j + 2 * r = grind_qf in
+      omega (whole, split)
+
+-- ---- Integerify
+
+eight_bytes : (x y : ℕ) (rest : List ℕ) → x < 2 ^ 32 → y < 2 ^ 32 →
+    of_little_endian (little_endian 4 x ++ (little_endian 4 y ++ rest))
+    ≡ x + y * 4294967296 + 2 ^ 64 * of_little_endian rest
+eight_bytes x y rest small_x small_y = omega
+
+-- The first 8 bytes of a number are enough for its rest modulo a power of 2 that isn't above 2 ^ 64.
+pub low_part : (x y number k : ℕ) (rest : List ℕ) → x < 2 ^ 32 → y < 2 ^ 32 → k < 57 → number ≡ x + y * 4294967296 →
+    bit_and number (1 * 2 ^ k % 2 ^ 64 - 1)
+    ≡ of_little_endian (little_endian 4 x ++ (little_endian 4 y ++ rest)) % 2 ^ k
+low_part x y number k rest small_x small_y below is =
+    let more : ℕ = of_little_endian rest in
+    let whole : k + (64 - k) ≡ 64 = omega in
+    let parts : 2 ^ 64 * more ≡ 2 ^ k * (2 ^ (64 - k) * more) =
+      ap (λ n. n * more) (ap (λ n. 2 ^ n) (sym whole) ∙ pow-add 2 k (64 - k)) ∙ mul_assoc (2 ^ k) (2 ^ (64 - k)) more in
+      ap (λ n. bit_and number (n - 1)) (power k below)
+      ∙ bit_and-two-pow-sub-one k number
+      ∙ sym (add-mul-mod_self_left number (2 ^ k) (2 ^ (64 - k) * more))
+      ∙ ap (λ n. (number + n) % 2 ^ k) (sym parts)
+      ∙ ap (λ n. (n + 2 ^ 64 * more) % 2 ^ k) is
+      ∙ ap (λ n. n % 2 ^ k) (sym (eight_bytes x y rest small_x small_y))
+
+-- ---- Step 2
+
+pub rom-start : (r : ℕ) (x : List Rows) → bytes_in_all x ≡ rom_v r (bytes_in_all x) 0
+unfolding rom_v
+rom-start r x = refl
+
+pub filled-none : (r : ℕ) (B : List ℕ) → Filled r B 0 []
+filled-none r B = record { size = omega; rows = λ j below. absurd (omega below) }
+
+-- The string that is put behind the others
+pub last_row : (r i : ℕ) (v x : List Rows) → length v ≡ 2 * r * i → drop (2 * r * i) (v ++ x) ≡ x
+last_row r i v x size = ap (λ n. drop n (v ++ x)) (sym size) ∙ drop_left v x
+
+pub filled-more : (r i : ℕ) (B : List ℕ) (v x : List Rows) → Filled r B i v → length x ≡ 2 * r →
+    bytes_in_all x ≡ rom_v r B i → Filled r B (i + 1) (v ++ x)
+filled-more r i B v x filled size is_x =
+    let more : 2 * r * (i + 1) ≡ 2 * r * i + 2 * r = grind_qf in
+      record {
+        size = length-append v x ∙ omega (filled.size, size, more);
+        rows = λ j below.
+          let cases : (j < i) ⊎ (j ≡ i) = omega in
+            elim cases [
+              | inl before ↦
+                let fits : 2 * r * j + 2 * r ≤ 2 * r * i = next_row r j i before in
+                  ap (λ it. bytes_in_all (take (2 * r) it))
+                    (drop-append_of_le (2 * r * j) v x (omega (fits, filled.size)))
+                  ∙ ap bytes_in_all
+                      (take-append_of_le (2 * r) (drop (2 * r * j) v) x
+                        (omega (length-drop (2 * r * j) v, fits, filled.size)))
+                  ∙ filled.rows j before
+              | inr now ↦
+                ap (λ n. bytes_in_all (row r n (v ++ x))) now
+                ∙ ap (λ it. bytes_in_all (take (2 * r) it)) (last_row r i v x filled.size)
+                ∙ ap bytes_in_all (take_of_length-le x (omega size))
+                ∙ is_x ∙ ap (rom_v r B) (sym now)
+            ];
+      }
+
+pub rom-next : (r i : ℕ) (B : List ℕ) (input x out : List Rows) → input ≡ x → bytes_in_all x ≡ rom_v r B i →
+    bytes_in_all out ≡ block_mix r (bytes_in_all input) → bytes_in_all out ≡ rom_v r B (i + 1)
+unfolding rom_v
+rom-next r i B input x out same is_x is_out =
+    let at : i + 1 ≡ suc i = omega in
+      rw at (is_out ∙ ap (λ it. block_mix r (bytes_in_all it)) same ∙ ap (block_mix r) is_x)
+
+-- ---- Step 3
+
+pub stir-start : (r N : ℕ) (B : List ℕ) (x : List Rows) → bytes_in_all x ≡ rom_v r B N →
+    bytes_in_all x ≡ rom_x r B N 0
+unfolding rom_x
+stir-start r N B x is = is
+
+pub chosen : (n k : ℕ) → n % 2 ^ k < 2 ^ k
+chosen n k = mod-lt n (one-le-pow k 2 omega)
+
+pub stir-next : (r N i j : ℕ) (B : List ℕ) (v x t out part : List Rows) (last : Rows) → 1 ≤ N → Filled r B N v →
+    get_elem? x (2 * r - 1) ≡ some last → j ≡ of_little_endian (bytes_in last) % N → part ≡ row r j v →
+    bytes_in_all t ≡ xor (bytes_in_all x) (bytes_in_all part) → bytes_in_all out ≡ block_mix r (bytes_in_all t) →
+    bytes_in_all x ≡ rom_x r B N i → bytes_in_all out ≡ rom_x r B N (i + 1)
+unfolding rom_x integerify
+stir-next r N i j B v x t out part last some_n filled is_last is_j is_part is_t is_out is_x =
+    let at : i + 1 ≡ suc i = omega in
+    let choice : j ≡ integerify r (rom_x r B N i) % N =
+      is_j
+      ∙ ap (λ it. of_little_endian it % N) (sym (block_is x (2 * r - 1) last is_last))
+      ∙ ap (λ it. integerify r it % N) is_x in
+    let below : j < N = rw is_j (mod-lt (of_little_endian (bytes_in last)) some_n) in
+      rw at
+        (is_out
+        ∙ ap (block_mix r)
+            (is_t ∙ λ k. xor (is_x k) ((ap bytes_in_all is_part ∙ filled.rows j below ∙ ap (rom_v r B) choice) k)))
